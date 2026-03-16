@@ -13,8 +13,6 @@ import {
   TextInput,
   Modal,
   ActivityIndicator,
-  Linking,
-  Platform,
 } from 'react-native';
 import Animated, {
   FadeIn,
@@ -29,10 +27,9 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
-import { useStore, DBFavoriteLocation } from '../../lib/store';
-import { Colors, Typography, Spacing, BorderRadius, Glass, Springs, TabColors } from '../../constants/theme';
+import { useStore } from '../../lib/store';
+import { Colors, Typography, Spacing, BorderRadius, Glass, Springs, TabColors, Shadows } from '../../constants/theme';
 import { GlassCard } from '../../components/ui/GlassCard';
-import { GroupsSection } from '../../components/groups/GroupsSection';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
@@ -42,43 +39,34 @@ type Vehicle = {
   make: string;
   model: string;
   color: string;
-  is_default: boolean;
 };
 
 const COLOR_MAP: Record<string, string> = {
-  red: '#DC2626',
-  blue: '#2563EB',
   black: '#111827',
   white: '#F9FAFB',
   silver: '#9CA3AF',
   gray: '#6B7280',
   grey: '#6B7280',
+  red: '#DC2626',
+  blue: '#2563EB',
   green: '#059669',
   yellow: '#EAB308',
-  orange: '#F97316',
+  orange: '#EA580C',
   brown: '#92400E',
-  navy: '#1E3A5A',
-  maroon: '#7F1D1D',
-  gold: '#CA8A04',
+  gold: '#D97706',
   beige: '#D2B48C',
+  navy: '#1E3A5F',
+  maroon: '#7F1D1D',
+  purple: '#7C3AED',
+  pink: '#EC4899',
+  teal: '#0D9488',
+  tan: '#D2B48C',
 };
 
 function getColorHex(colorName: string): string | null {
   if (!colorName) return null;
-  const key = colorName.toLowerCase().trim();
-  return COLOR_MAP[key] ?? null;
-}
-
-function formatPlate(plate: string): string {
-  if (!plate) return '';
-  const cleaned = plate.replace(/\s+/g, '');
-  if (cleaned.length <= 3) return cleaned;
-  // Try to insert spaces for common formats like ABC1234 -> ABC 1234
-  const match = cleaned.match(/^([A-Za-z]+)(\d+)$/);
-  if (match) return `${match[1]} ${match[2]}`;
-  // Fallback: space every 3-4 chars
-  const mid = Math.ceil(cleaned.length / 2);
-  return `${cleaned.slice(0, mid)} ${cleaned.slice(mid)}`;
+  const lower = colorName.toLowerCase().trim();
+  return COLOR_MAP[lower] || null;
 }
 
 export default function ProfileScreen() {
@@ -94,9 +82,6 @@ export default function ProfileScreen() {
   const parkingHistory = useStore((s) => s.parkingHistory);
   const setSession = useStore((s) => s.setSession);
   const setUser = useStore((s) => s.setUser);
-  const favoriteLocations = useStore((s) => s.favoriteLocations);
-  const setFavoriteLocations = useStore((s) => s.setFavoriteLocations);
-  const removeFavoriteLocation = useStore((s) => s.removeFavoriteLocation);
 
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [refreshing, setRefreshing] = useState(false);
@@ -110,7 +95,6 @@ export default function ProfileScreen() {
   const themePreference = useStore((s) => s.theme);
   const setTheme = useStore((s) => s.setTheme);
 
-  // Settings
   const [notifications, setNotifications] = useState(true);
   const [locationTracking, setLocationTracking] = useState(true);
   const darkModeOverride = themePreference === 'dark';
@@ -124,7 +108,6 @@ export default function ProfileScreen() {
     .toUpperCase()
     .slice(0, 2);
 
-  // Member since
   const memberSince = user?.created_at
     ? new Date(user.created_at).toLocaleDateString(undefined, { month: 'short', year: 'numeric' })
     : '';
@@ -144,38 +127,19 @@ export default function ProfileScreen() {
       }
     } catch (e) {
       // Handle error
+    } finally {
+      setRefreshing(false);
     }
   }, [session?.user?.id]);
 
-  const fetchFavoriteLocations = useCallback(async () => {
-    if (!session?.user?.id) return;
-
-    try {
-      const { data, error } = await supabase
-        .from('favorite_locations')
-        .select('*')
-        .eq('user_id', session.user.id)
-        .order('created_at', { ascending: false });
-
-      if (!error && data) {
-        setFavoriteLocations(data);
-      }
-    } catch (e) {
-      // Handle error
-    }
-  }, [session?.user?.id, setFavoriteLocations]);
-
   useEffect(() => {
     fetchVehicles();
-    fetchFavoriteLocations();
-  }, [fetchVehicles, fetchFavoriteLocations]);
+  }, [fetchVehicles]);
 
   const onRefresh = () => {
     setRefreshing(true);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    Promise.all([fetchVehicles(), fetchFavoriteLocations()]).finally(() => {
-      setRefreshing(false);
-    });
+    fetchVehicles();
   };
 
   const handleAddVehicle = async () => {
@@ -229,66 +193,7 @@ export default function ProfileScreen() {
             fetchVehicles();
           },
         },
-      ]
-    );
-  };
-
-  const handleSetDefault = async (vehicle: Vehicle) => {
-    if (!session?.user?.id) return;
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-
-    try {
-      // First unset all defaults for this user
-      await supabase
-        .from('vehicles')
-        .update({ is_default: false })
-        .eq('user_id', session.user.id);
-
-      // Then set the selected vehicle as default
-      await supabase
-        .from('vehicles')
-        .update({ is_default: true })
-        .eq('id', vehicle.id);
-
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      fetchVehicles();
-    } catch (e: any) {
-      Alert.alert('Error', e.message);
-    }
-  };
-
-  const handleOpenDirections = (location: DBFavoriteLocation) => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    const scheme = Platform.select({
-      ios: `maps:0,0?q=${location.latitude},${location.longitude}`,
-      android: `geo:${location.latitude},${location.longitude}?q=${location.latitude},${location.longitude}(${encodeURIComponent(location.name)})`,
-    });
-    if (scheme) {
-      Linking.openURL(scheme).catch(() => {
-        // Fallback to Google Maps web
-        Linking.openURL(
-          `https://www.google.com/maps/dir/?api=1&destination=${location.latitude},${location.longitude}`
-        );
-      });
-    }
-  };
-
-  const handleDeleteFavoriteLocation = (location: DBFavoriteLocation) => {
-    Alert.alert(
-      'Remove Favorite',
-      `Remove "${location.name}" from favorites?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Remove',
-          style: 'destructive',
-          onPress: async () => {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-            await supabase.from('favorite_locations').delete().eq('id', location.id);
-            removeFavoriteLocation(location.id);
-          },
-        },
-      ]
+      ],
     );
   };
 
@@ -309,7 +214,6 @@ export default function ProfileScreen() {
     ]);
   };
 
-  // Animated sign-out button
   const signOutScale = useSharedValue(1);
   const signOutAnimStyle = useAnimatedStyle(() => ({
     transform: [{ scale: signOutScale.value }],
@@ -324,7 +228,7 @@ export default function ProfileScreen() {
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={TabColors.profile} />
         }
       >
-        {/* Header with settings gear */}
+        {/* Header */}
         <Animated.View entering={FadeInUp.duration(400)} style={styles.header}>
           <Text style={[styles.headerTitle, { color: colors.text }]}>Profile</Text>
           <Pressable
@@ -338,7 +242,7 @@ export default function ProfileScreen() {
           </Pressable>
         </Animated.View>
 
-        {/* Avatar with colored ring + User Info */}
+        {/* Avatar + User Info */}
         <Animated.View entering={FadeInDown.delay(80).duration(400)} style={styles.profileSection}>
           <View style={styles.avatarRing}>
             <LinearGradient
@@ -356,6 +260,9 @@ export default function ProfileScreen() {
           </View>
 
           <Text style={[styles.userName, { color: colors.text }]}>{userName}</Text>
+          {userEmail ? (
+            <Text style={[styles.userEmail, { color: colors.textSecondary }]}>{userEmail}</Text>
+          ) : null}
           {memberSince ? (
             <View style={[styles.memberBadge, { backgroundColor: TabColors.park + '15' }]}>
               <Ionicons name="calendar-outline" size={12} color={TabColors.park} />
@@ -381,14 +288,14 @@ export default function ProfileScreen() {
             <View style={[styles.statDivider, { backgroundColor: glass.border }]} />
             <View style={styles.statItem}>
               <Text style={[styles.statValue, { color: colors.text }]}>
-                {favoriteLocations?.length ?? 0}
+                {favorites?.length ?? 0}
               </Text>
               <Text style={[styles.statLabel, { color: colors.textSecondary }]}>Favorites</Text>
             </View>
           </View>
         </Animated.View>
 
-        {/* My Vehicles — enhanced card view */}
+        {/* My Vehicles */}
         <GlassCard delay={160} style={styles.sectionCard}>
           <View style={styles.sectionHeader}>
             <View style={styles.sectionLeft}>
@@ -417,150 +324,56 @@ export default function ProfileScreen() {
           ) : (
             vehicles.map((vehicle, idx) => {
               const colorHex = getColorHex(vehicle.color);
-              const isWhiteColor = vehicle.color?.toLowerCase().trim() === 'white';
-
               return (
                 <Pressable
                   key={vehicle.id}
                   onLongPress={() => handleDeleteVehicle(vehicle)}
                   style={[
-                    styles.vehicleCard,
-                    {
-                      backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.02)',
-                      borderColor: glass.border,
+                    styles.vehicleRow,
+                    idx < vehicles.length - 1 && {
+                      borderBottomWidth: StyleSheet.hairlineWidth,
+                      borderBottomColor: glass.border,
                     },
-                    idx < vehicles.length - 1 && { marginBottom: 8 },
                   ]}
                 >
-                  <View style={styles.vehicleCardTop}>
-                    {/* Color swatch */}
-                    <View
-                      style={[
-                        styles.colorSwatch,
-                        {
-                          backgroundColor: colorHex ?? colors.textTertiary,
-                          borderWidth: isWhiteColor || !colorHex ? 1.5 : 0,
-                          borderColor: isWhiteColor
-                            ? colors.border
-                            : !colorHex
-                            ? colors.textTertiary
-                            : 'transparent',
-                        },
-                      ]}
-                    />
-
-                    {/* Vehicle info */}
-                    <View style={styles.vehicleCardInfo}>
-                      <Text style={[styles.vehicleCardTitle, { color: colors.text }]}>
+                  <View style={[styles.vehicleIcon, { backgroundColor: TabColors.park + '12' }]}>
+                    <Ionicons name="car-sport" size={20} color={TabColors.park} />
+                  </View>
+                  <View style={styles.vehicleInfo}>
+                    <View style={styles.vehicleNameRow}>
+                      <Text style={[styles.vehicleName, { color: colors.text }]}>
                         {vehicle.make} {vehicle.model}
                       </Text>
-
-                      {/* License plate badge */}
-                      <View
-                        style={[
-                          styles.plateBadge,
-                          {
-                            backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)',
-                            borderColor: isDark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.08)',
-                          },
-                        ]}
-                      >
-                        <Text style={[styles.plateBadgeText, { color: colors.text }]}>
-                          {formatPlate(vehicle.plate_number)}
-                        </Text>
-                      </View>
-                    </View>
-
-                    {/* Actions */}
-                    <View style={styles.vehicleCardActions}>
-                      {/* Default star toggle */}
-                      <Pressable
-                        onPress={() => handleSetDefault(vehicle)}
-                        hitSlop={8}
-                        style={styles.starButton}
-                      >
-                        <Ionicons
-                          name={vehicle.is_default ? 'star' : 'star-outline'}
-                          size={20}
-                          color={vehicle.is_default ? '#CA8A04' : colors.textTertiary}
+                      {colorHex && (
+                        <View
+                          style={[
+                            styles.colorSwatch,
+                            {
+                              backgroundColor: colorHex,
+                              borderColor: colorHex === '#F9FAFB' || colorHex === '#D2B48C'
+                                ? colors.border
+                                : colorHex,
+                            },
+                          ]}
                         />
-                      </Pressable>
-
-                      {/* Delete */}
-                      <Pressable onPress={() => handleDeleteVehicle(vehicle)} hitSlop={8}>
-                        <Ionicons name="trash-outline" size={16} color={colors.error} />
-                      </Pressable>
+                      )}
                     </View>
+                    <Text style={[styles.vehiclePlate, { color: colors.textSecondary }]}>
+                      {vehicle.plate_number}
+                      {vehicle.color ? ` \u00B7 ${vehicle.color}` : ''}
+                    </Text>
                   </View>
-
-                  {vehicle.is_default && (
-                    <View style={[styles.defaultBadge, { backgroundColor: '#CA8A04' + '18' }]}>
-                      <Ionicons name="star" size={10} color="#CA8A04" />
-                      <Text style={[styles.defaultBadgeText, { color: '#CA8A04' }]}>Default Vehicle</Text>
-                    </View>
-                  )}
+                  <Pressable onPress={() => handleDeleteVehicle(vehicle)} hitSlop={8}>
+                    <Ionicons name="trash-outline" size={16} color={colors.error} />
+                  </Pressable>
                 </Pressable>
               );
             })
           )}
         </GlassCard>
 
-        {/* Groups Section */}
-        <GroupsSection />
-
-        {/* Favorite Locations */}
-        <GlassCard delay={280} style={styles.sectionCard}>
-          <View style={styles.sectionHeader}>
-            <View style={styles.sectionLeft}>
-              <Ionicons name="heart" size={18} color={colors.error} />
-              <Text style={[styles.sectionTitle, { color: colors.text }]}>
-                Favorites{favoriteLocations.length > 0 ? ` (${favoriteLocations.length})` : ''}
-              </Text>
-            </View>
-          </View>
-
-          {favoriteLocations.length === 0 ? (
-            <View style={[styles.emptyVehicles, { borderColor: glass.border }]}>
-              <Ionicons name="heart-outline" size={28} color={colors.textTertiary} />
-              <Text style={[styles.emptyVehiclesText, { color: colors.textSecondary }]}>
-                No favorite locations saved
-              </Text>
-            </View>
-          ) : (
-            favoriteLocations.map((location, idx) => (
-              <Pressable
-                key={location.id}
-                onPress={() => handleOpenDirections(location)}
-                onLongPress={() => handleDeleteFavoriteLocation(location)}
-                style={[
-                  styles.favoriteRow,
-                  idx < favoriteLocations.length - 1 && {
-                    borderBottomWidth: StyleSheet.hairlineWidth,
-                    borderBottomColor: glass.border,
-                  },
-                ]}
-              >
-                <View style={[styles.favoriteIcon, { backgroundColor: colors.error + '12' }]}>
-                  <Ionicons name="location" size={20} color={colors.error} />
-                </View>
-                <View style={styles.favoriteInfo}>
-                  <Text style={[styles.favoriteName, { color: colors.text }]} numberOfLines={1}>
-                    {location.name}
-                  </Text>
-                  {location.address ? (
-                    <Text style={[styles.favoriteAddress, { color: colors.textSecondary }]} numberOfLines={1}>
-                      {location.address}
-                    </Text>
-                  ) : null}
-                </View>
-                <Ionicons name="navigate-outline" size={16} color={colors.textTertiary} />
-              </Pressable>
-            ))
-          )}
-        </GlassCard>
-
-        {/* Settings — glass card */}
-        <GlassCard delay={340} style={styles.sectionCard}>
+        {/* Settings */}
+        <GlassCard delay={240} style={styles.sectionCard}>
           <View style={styles.sectionHeader}>
             <View style={styles.sectionLeft}>
               <Ionicons name="cog-outline" size={18} color={TabColors.history} />
@@ -611,8 +424,8 @@ export default function ProfileScreen() {
           />
         </GlassCard>
 
-        {/* Support — glass card */}
-        <GlassCard delay={420} style={styles.sectionCard}>
+        {/* Support */}
+        <GlassCard delay={320} style={styles.sectionCard}>
           <View style={styles.sectionHeader}>
             <View style={styles.sectionLeft}>
               <Ionicons name="help-buoy-outline" size={18} color={TabColors.profile} />
@@ -625,8 +438,8 @@ export default function ProfileScreen() {
           <SupportRow icon="shield-checkmark-outline" label="Privacy Policy" colors={colors} glass={glass} showDivider />
         </GlassCard>
 
-        {/* Sign Out — destructive glass card */}
-        <Animated.View entering={FadeInDown.delay(500).duration(400)}>
+        {/* Sign Out */}
+        <Animated.View entering={FadeInDown.delay(400).duration(400)}>
           <Pressable
             onPressIn={() => {
               signOutScale.value = withSpring(0.97, Springs.button);
@@ -739,22 +552,36 @@ export default function ProfileScreen() {
 
             <View>
               <Text style={[styles.label, { color: colors.textSecondary }]}>Color</Text>
-              <View
-                style={[
-                  styles.inputContainer,
-                  {
-                    backgroundColor: glass.background,
-                    borderColor: glass.border,
-                  },
-                ]}
-              >
-                <TextInput
-                  style={[styles.input, { color: colors.text }]}
-                  value={newColor}
-                  onChangeText={setNewColor}
-                  placeholder="Silver"
-                  placeholderTextColor={colors.textSecondary}
-                />
+              <View style={styles.colorInputRow}>
+                <View
+                  style={[
+                    styles.inputContainer,
+                    styles.colorInput,
+                    {
+                      backgroundColor: glass.background,
+                      borderColor: glass.border,
+                    },
+                  ]}
+                >
+                  <TextInput
+                    style={[styles.input, { color: colors.text }]}
+                    value={newColor}
+                    onChangeText={setNewColor}
+                    placeholder="Silver"
+                    placeholderTextColor={colors.textSecondary}
+                  />
+                </View>
+                {getColorHex(newColor) && (
+                  <View
+                    style={[
+                      styles.colorPreview,
+                      {
+                        backgroundColor: getColorHex(newColor)!,
+                        borderColor: colors.border,
+                      },
+                    ]}
+                  />
+                )}
               </View>
             </View>
 
@@ -781,8 +608,6 @@ export default function ProfileScreen() {
     </SafeAreaView>
   );
 }
-
-// ── Sub-components ──────────────────────────────────
 
 function SettingToggle({
   icon,
@@ -862,8 +687,6 @@ function SupportRow({
   );
 }
 
-// ── Styles ──────────────────────────────────────────
-
 const styles = StyleSheet.create({
   container: {
     flex: 1,
@@ -873,7 +696,6 @@ const styles = StyleSheet.create({
     paddingBottom: 32,
   },
 
-  // Header
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -896,7 +718,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
 
-  // Profile section
   profileSection: {
     alignItems: 'center',
     paddingTop: Spacing.lg,
@@ -934,6 +755,11 @@ const styles = StyleSheet.create({
   userName: {
     fontSize: Typography.title2.fontSize,
     fontWeight: '700',
+    marginBottom: 2,
+  },
+  userEmail: {
+    fontSize: Typography.caption1.fontSize,
+    fontWeight: '500',
     marginBottom: 6,
   },
   memberBadge: {
@@ -950,7 +776,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
 
-  // Stats row
   statsRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -979,7 +804,6 @@ const styles = StyleSheet.create({
     height: 28,
   },
 
-  // Glass card sections
   sectionCard: {
     marginTop: 12,
   },
@@ -1011,7 +835,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
 
-  // Vehicles — enhanced card style
   emptyVehicles: {
     alignItems: 'center',
     justifyContent: 'center',
@@ -1025,73 +848,12 @@ const styles = StyleSheet.create({
     fontSize: Typography.footnote.fontSize,
     fontWeight: '500',
   },
-  vehicleCard: {
-    borderRadius: BorderRadius.md,
-    borderWidth: 1,
-    padding: 12,
-  },
-  vehicleCardTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  colorSwatch: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    marginRight: 12,
-  },
-  vehicleCardInfo: {
-    flex: 1,
-    gap: 4,
-  },
-  vehicleCardTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  plateBadge: {
-    alignSelf: 'flex-start',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: BorderRadius.xs,
-    borderWidth: 1,
-  },
-  plateBadgeText: {
-    fontSize: 12,
-    fontWeight: '700',
-    letterSpacing: 1.5,
-    fontVariant: ['tabular-nums'],
-  },
-  vehicleCardActions: {
-    alignItems: 'center',
-    gap: 10,
-  },
-  starButton: {
-    padding: 2,
-  },
-  defaultBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: BorderRadius.full,
-    marginTop: 8,
-    marginLeft: 48,
-  },
-  defaultBadgeText: {
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 0.3,
-  },
-
-  // Favorite locations
-  favoriteRow: {
+  vehicleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 10,
   },
-  favoriteIcon: {
+  vehicleIcon: {
     width: 40,
     height: 40,
     borderRadius: 10,
@@ -1099,19 +861,29 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginRight: 10,
   },
-  favoriteInfo: {
+  vehicleInfo: {
     flex: 1,
   },
-  favoriteName: {
+  vehicleNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  vehicleName: {
     fontSize: 15,
     fontWeight: '600',
   },
-  favoriteAddress: {
+  vehiclePlate: {
     fontSize: 12,
     marginTop: 1,
   },
+  colorSwatch: {
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    borderWidth: 1.5,
+  },
 
-  // Settings
   settingRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1141,7 +913,6 @@ const styles = StyleSheet.create({
     marginLeft: 56,
   },
 
-  // Support rows
   supportRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1150,7 +921,6 @@ const styles = StyleSheet.create({
     minHeight: 44,
   },
 
-  // Sign Out
   signOutCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1171,7 +941,6 @@ const styles = StyleSheet.create({
     marginTop: Spacing.md,
   },
 
-  // Modal
   modalContainer: {
     flex: 1,
   },
@@ -1222,6 +991,20 @@ const styles = StyleSheet.create({
   },
   halfField: {
     flex: 1,
+  },
+  colorInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+  },
+  colorInput: {
+    flex: 1,
+  },
+  colorPreview: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 2,
   },
   saveButton: {
     height: 56,
