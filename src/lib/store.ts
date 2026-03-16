@@ -10,9 +10,11 @@ import type {
 interface AuthSlice {
   user: User | null;
   session: Session | null;
+  sessionLoading: boolean;
   isAuthenticated: boolean;
   setUser: (user: User | null) => void;
   setSession: (session: Session | null) => void;
+  setSessionLoading: (loading: boolean) => void;
   logout: () => void;
 }
 
@@ -86,6 +88,10 @@ export interface DBParkedCar {
   parked_at: string;
   is_active: boolean;
   created_at: string;
+  photo_url: string | null;
+  floor_note: string | null;
+  timer_minutes: number | null;
+  vehicle_id: string | null;
 }
 
 interface ParkedCarSlice {
@@ -94,6 +100,69 @@ interface ParkedCarSlice {
   setActiveParking: (car: DBParkedCar | null) => void;
   setParkingHistory: (history: DBParkedCar[]) => void;
   clearActiveParking: () => void;
+}
+
+// ── Groups slice ────────────────────────────
+
+export interface DBParkingGroup {
+  id: string;
+  name: string;
+  invite_code: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DBGroupMember {
+  id: string;
+  group_id: string;
+  user_id: string;
+  role: 'owner' | 'admin' | 'member';
+  joined_at: string;
+  user_email?: string;
+  user_name?: string;
+}
+
+export interface GroupMemberParking {
+  user_id: string;
+  user_email?: string;
+  user_name?: string;
+  latitude: number;
+  longitude: number;
+  address: string | null;
+  parked_at: string;
+}
+
+interface GroupsSlice {
+  groups: DBParkingGroup[];
+  selectedGroup: DBParkingGroup | null;
+  groupMembers: DBGroupMember[];
+  groupMemberParkings: GroupMemberParking[];
+  setGroups: (groups: DBParkingGroup[]) => void;
+  setSelectedGroup: (group: DBParkingGroup | null) => void;
+  setGroupMembers: (members: DBGroupMember[]) => void;
+  setGroupMemberParkings: (parkings: GroupMemberParking[]) => void;
+}
+
+// ── Favorite locations slice ────────────────
+
+export interface DBFavoriteLocation {
+  id: string;
+  user_id: string;
+  name: string;
+  latitude: number;
+  longitude: number;
+  address: string | null;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface FavoriteLocationsSlice {
+  favoriteLocations: DBFavoriteLocation[];
+  setFavoriteLocations: (locations: DBFavoriteLocation[]) => void;
+  addFavoriteLocation: (location: DBFavoriteLocation) => void;
+  removeFavoriteLocation: (id: string) => void;
 }
 
 // ── UI slice ────────────────────────────────
@@ -107,7 +176,7 @@ interface UISlice {
 
 // ── Combined store ──────────────────────────
 
-export type AppStore = AuthSlice & ParkingSlice & ParkedCarSlice & UISlice;
+export type AppStore = AuthSlice & ParkingSlice & ParkedCarSlice & GroupsSlice & FavoriteLocationsSlice & UISlice;
 
 const defaultFilters: SearchFilters = {
   radiusMeters: 2000,
@@ -119,10 +188,12 @@ export const useStore = create<AppStore>((set, get) => ({
   // ── Auth state ──────────────────────────
   user: null,
   session: null,
+  sessionLoading: true,
   isAuthenticated: false,
 
   setUser: (user) => set({ user, isAuthenticated: user !== null }),
   setSession: (session) => set({ session }),
+  setSessionLoading: (loading) => set({ sessionLoading: loading }),
   logout: () =>
     set({
       user: null,
@@ -132,6 +203,11 @@ export const useStore = create<AppStore>((set, get) => ({
       favorites: [],
       activeParking: null,
       parkingHistory: [],
+      groups: [],
+      selectedGroup: null,
+      groupMembers: [],
+      groupMemberParkings: [],
+      favoriteLocations: [],
     }),
 
   // ── Parking state ───────────────────────
@@ -174,6 +250,28 @@ export const useStore = create<AppStore>((set, get) => ({
   setActiveParking: (car) => set({ activeParking: car }),
   setParkingHistory: (history) => set({ parkingHistory: history }),
   clearActiveParking: () => set({ activeParking: null }),
+
+  // ── Groups state ────────────────────────
+  groups: [],
+  selectedGroup: null,
+  groupMembers: [],
+  groupMemberParkings: [],
+
+  setGroups: (groups) => set({ groups }),
+  setSelectedGroup: (group) => set({ selectedGroup: group }),
+  setGroupMembers: (members) => set({ groupMembers: members }),
+  setGroupMemberParkings: (parkings) => set({ groupMemberParkings: parkings }),
+
+  // ── Favorite locations state ────────────
+  favoriteLocations: [],
+
+  setFavoriteLocations: (locations) => set({ favoriteLocations: locations }),
+  addFavoriteLocation: (location) =>
+    set((state) => ({ favoriteLocations: [location, ...state.favoriteLocations] })),
+  removeFavoriteLocation: (id) =>
+    set((state) => ({
+      favoriteLocations: state.favoriteLocations.filter((l) => l.id !== id),
+    })),
 
   // ── UI state ────────────────────────────
   theme: 'system',

@@ -17,10 +17,17 @@ import Animated, {
   withSpring,
   withSequence,
   withTiming,
+  withRepeat,
+  withDelay,
   FadeIn,
   FadeInUp,
   FadeInDown,
+  Easing,
+  interpolate,
+  cancelAnimation,
+  runOnJS,
 } from 'react-native-reanimated';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import * as Haptics from 'expo-haptics';
 import * as Location from 'expo-location';
 import { Ionicons } from '@expo/vector-icons';
@@ -40,7 +47,7 @@ import {
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 function getDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const R = 3959; // Earth radius in miles
+  const R = 3959;
   const dLat = ((lat2 - lat1) * Math.PI) / 180;
   const dLon = ((lon2 - lon1) * Math.PI) / 180;
   const a =
@@ -61,6 +68,101 @@ function formatDistance(miles: number): string {
   return `${miles.toFixed(1)} mi`;
 }
 
+function RippleRing({ delay: ringDelay, scale: ringScale }: { delay: number; scale: number }) {
+  const opacity = useSharedValue(0);
+  const scale = useSharedValue(1);
+
+  useEffect(() => {
+    opacity.value = withDelay(
+      ringDelay,
+      withRepeat(
+        withSequence(
+          withTiming(0.3, { duration: 0 }),
+          withTiming(0, { duration: 2000, easing: Easing.out(Easing.ease) }),
+        ),
+        -1,
+        false,
+      ),
+    );
+    scale.value = withDelay(
+      ringDelay,
+      withRepeat(
+        withSequence(
+          withTiming(1, { duration: 0 }),
+          withTiming(ringScale, { duration: 2000, easing: Easing.out(Easing.ease) }),
+        ),
+        -1,
+        false,
+      ),
+    );
+  }, [ringDelay, ringScale, opacity, scale]);
+
+  const animStyle = useAnimatedStyle(() => ({
+    opacity: opacity.value,
+    transform: [{ scale: scale.value }],
+  }));
+
+  return (
+    <Animated.View
+      style={[
+        {
+          position: 'absolute',
+          width: 200,
+          height: 200,
+          borderRadius: 100,
+          borderWidth: 2,
+          borderColor: TabColors.park,
+        },
+        animStyle,
+      ]}
+      pointerEvents="none"
+    />
+  );
+}
+
+function ElapsedTimer({ parkedAt, colors }: { parkedAt: string; colors: typeof Colors.light | typeof Colors.dark }) {
+  const [elapsed, setElapsed] = useState({ hrs: '00', mins: '00', secs: '00' });
+
+  useEffect(() => {
+    const tick = () => {
+      const ms = Date.now() - new Date(parkedAt).getTime();
+      const totalSec = Math.floor(ms / 1000);
+      const hrs = Math.floor(totalSec / 3600);
+      const mins = Math.floor((totalSec % 3600) / 60);
+      const secs = totalSec % 60;
+      setElapsed({
+        hrs: hrs.toString().padStart(2, '0'),
+        mins: mins.toString().padStart(2, '0'),
+        secs: secs.toString().padStart(2, '0'),
+      });
+    };
+    tick();
+    const interval = setInterval(tick, 1000);
+    return () => clearInterval(interval);
+  }, [parkedAt]);
+
+  return (
+    <View style={styles.timerRow}>
+      <TimerDigit value={elapsed.hrs} label="hr" colors={colors} />
+      <Text style={[styles.timerSeparator, { color: colors.textTertiary }]}>:</Text>
+      <TimerDigit value={elapsed.mins} label="min" colors={colors} />
+      <Text style={[styles.timerSeparator, { color: colors.textTertiary }]}>:</Text>
+      <TimerDigit value={elapsed.secs} label="sec" colors={colors} />
+    </View>
+  );
+}
+
+function TimerDigit({ value, label, colors }: { value: string; label: string; colors: typeof Colors.light | typeof Colors.dark }) {
+  return (
+    <View style={styles.timerDigitGroup}>
+      <View style={[styles.timerDigitBox, { backgroundColor: colors.surfaceSecondary }]}>
+        <Text style={[styles.timerDigitText, { color: colors.text }]}>{value}</Text>
+      </View>
+      <Text style={[styles.timerDigitLabel, { color: colors.textTertiary }]}>{label}</Text>
+    </View>
+  );
+}
+
 export default function ParkScreen() {
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
@@ -75,13 +177,31 @@ export default function ParkScreen() {
   const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number } | null>(null);
   const [loading, setLoading] = useState(false);
   const [initialLoading, setInitialLoading] = useState(true);
-  const [elapsedTime, setElapsedTime] = useState('');
   const [distance, setDistance] = useState<number | null>(null);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [showSuccess, setShowSuccess] = useState(false);
 
-  // Animation values
   const buttonScale = useSharedValue(1);
+  const buttonGlow = useSharedValue(0);
+  const successScale = useSharedValue(0);
   const successOpacity = useSharedValue(0);
+  const checkScale = useSharedValue(0);
+
+  // Idle breathing animation for the park button
+  useEffect(() => {
+    if (!activeParking && !loading) {
+      buttonGlow.value = withRepeat(
+        withSequence(
+          withTiming(1, { duration: 1800, easing: Easing.inOut(Easing.ease) }),
+          withTiming(0, { duration: 1800, easing: Easing.inOut(Easing.ease) }),
+        ),
+        -1,
+        false,
+      );
+    } else {
+      cancelAnimation(buttonGlow);
+      buttonGlow.value = 0;
+    }
+  }, [activeParking, loading, buttonGlow]);
 
   const requestLocation = useCallback(async () => {
     try {
@@ -94,13 +214,13 @@ export default function ParkScreen() {
         });
         return { latitude: loc.coords.latitude, longitude: loc.coords.longitude };
       }
-    } catch {
-      // Location unavailable
+    } catch (err) {
+      console.warn('Location unavailable:', err);
+      Alert.alert('Location Error', 'Unable to retrieve your location. Please check your settings.');
     }
     return null;
   }, []);
 
-  // Fetch active parking on mount
   useEffect(() => {
     (async () => {
       try {
@@ -123,19 +243,17 @@ export default function ParkScreen() {
     })();
   }, [session, setActiveParking]);
 
-  // Get location
   useEffect(() => {
     requestLocation();
   }, [requestLocation]);
 
-  // Calculate distance to parked car
   useEffect(() => {
     if (activeParking && userLocation) {
       const d = getDistance(
         userLocation.latitude,
         userLocation.longitude,
         activeParking.latitude,
-        activeParking.longitude
+        activeParking.longitude,
       );
       setDistance(d);
     } else {
@@ -143,38 +261,15 @@ export default function ParkScreen() {
     }
   }, [activeParking, userLocation]);
 
-  // Elapsed time ticker
-  useEffect(() => {
-    if (!activeParking) {
-      setElapsedTime('');
-      if (timerRef.current) clearInterval(timerRef.current);
-      return;
-    }
-
-    const tick = () => {
-      const ms = Date.now() - new Date(activeParking.parked_at).getTime();
-      const totalSec = Math.floor(ms / 1000);
-      const hrs = Math.floor(totalSec / 3600);
-      const mins = Math.floor((totalSec % 3600) / 60);
-      const secs = totalSec % 60;
-      setElapsedTime(
-        `${hrs.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`
-      );
-    };
-
-    tick();
-    timerRef.current = setInterval(tick, 1000);
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-    };
-  }, [activeParking]);
+  const dismissSuccess = useCallback(() => {
+    setShowSuccess(false);
+  }, []);
 
   const handleParkIt = async () => {
     if (loading) return;
     setLoading(true);
 
     try {
-      // Get fresh location
       const loc = await requestLocation();
       if (!loc) {
         Alert.alert('Location Required', 'Please enable location services to park your car.');
@@ -182,7 +277,6 @@ export default function ParkScreen() {
         return;
       }
 
-      // Reverse geocode
       let address = '';
       try {
         const [result] = await Location.reverseGeocodeAsync(loc);
@@ -194,18 +288,22 @@ export default function ParkScreen() {
         address = `${loc.latitude.toFixed(4)}, ${loc.longitude.toFixed(4)}`;
       }
 
-      // Deactivate previous records for this user
+      if (!session?.user?.id) {
+        Alert.alert('Error', 'You must be logged in to park.');
+        setLoading(false);
+        return;
+      }
+
       await supabase
         .from('parked_cars')
         .update({ is_active: false })
-        .eq('user_id', session?.user?.id)
+        .eq('user_id', session.user.id)
         .eq('is_active', true);
 
-      // Insert new parking record
       const { data, error } = await supabase
         .from('parked_cars')
         .insert({
-          user_id: session?.user?.id,
+          user_id: session.user.id,
           latitude: loc.latitude,
           longitude: loc.longitude,
           address,
@@ -219,16 +317,29 @@ export default function ParkScreen() {
         return;
       }
 
-      // Success feedback
+      // Success animation sequence
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+
       buttonScale.value = withSequence(
-        withSpring(0.9, { damping: 10, stiffness: 400 }),
-        withSpring(1, { damping: 8, stiffness: 300 })
+        withSpring(0.85, { damping: 8, stiffness: 400 }),
+        withSpring(1.05, { damping: 6, stiffness: 300 }),
+        withSpring(1, Springs.gentle),
       );
-      successOpacity.value = withSequence(
-        withTiming(1, { duration: 200 }),
-        withTiming(0, { duration: 1500 })
-      );
+
+      setShowSuccess(true);
+      successScale.value = 0;
+      successOpacity.value = 0;
+      checkScale.value = 0;
+
+      successOpacity.value = withTiming(1, { duration: 200 });
+      successScale.value = withSpring(1, { damping: 12, stiffness: 200 });
+      checkScale.value = withDelay(200, withSpring(1, { damping: 10, stiffness: 250 }));
+
+      setTimeout(() => {
+        successOpacity.value = withTiming(0, { duration: 400 });
+        successScale.value = withTiming(0.8, { duration: 400 });
+        setTimeout(dismissSuccess, 400);
+      }, 1500);
 
       setActiveParking(data as DBParkedCar);
     } catch {
@@ -267,7 +378,7 @@ export default function ParkScreen() {
             clearActiveParking();
           },
         },
-      ]
+      ],
     );
   };
 
@@ -275,15 +386,37 @@ export default function ParkScreen() {
     transform: [{ scale: buttonScale.value }],
   }));
 
-  const successAnimStyle = useAnimatedStyle(() => ({
-    opacity: successOpacity.value,
+  const buttonGlowStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(buttonGlow.value, [0, 1], [0, 0.15]),
+    transform: [{ scale: interpolate(buttonGlow.value, [0, 1], [1, 1.15]) }],
   }));
+
+  const successOverlayStyle = useAnimatedStyle(() => ({
+    opacity: successOpacity.value,
+    transform: [{ scale: successScale.value }],
+  }));
+
+  const checkAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: checkScale.value }],
+  }));
+
+  const parkTap = Gesture.Tap()
+    .enabled(!loading)
+    .onBegin(() => {
+      buttonScale.value = withSpring(0.92, { damping: 15, stiffness: 400 });
+    })
+    .onFinalize(() => {
+      buttonScale.value = withSpring(1, Springs.bouncy);
+    })
+    .onEnd(() => {
+      runOnJS(handleParkIt)();
+    });
 
   if (initialLoading) {
     return (
       <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
         <View style={styles.centered}>
-          <ActivityIndicator size="large" color={TabColors.park} />
+          <ActivityIndicator size="large" color={colors.primary} />
         </View>
       </SafeAreaView>
     );
@@ -306,15 +439,13 @@ export default function ParkScreen() {
 
       <View style={styles.content}>
         {activeParking ? (
-          /* ── Car is parked ── */
           <Animated.View entering={FadeInUp.duration(500)} style={styles.parkedContainer}>
-            {/* Status badge */}
             <Animated.View entering={FadeInDown.delay(80).duration(400)}>
               <View
                 style={[
                   styles.statusCard,
                   {
-                    backgroundColor: glass.background,
+                    backgroundColor: colors.successLight,
                     borderColor: colors.success + '30',
                   },
                 ]}
@@ -324,12 +455,11 @@ export default function ParkScreen() {
               </View>
             </Animated.View>
 
-            {/* Timer */}
-            <Text style={[styles.timer, { color: colors.text }]}>{elapsedTime}</Text>
-            <Text style={[styles.timerLabel, { color: colors.textSecondary }]}>Time parked</Text>
+            <Animated.View entering={FadeInDown.delay(120).duration(400).springify()}>
+              <ElapsedTimer parkedAt={activeParking.parked_at} colors={colors} />
+            </Animated.View>
 
-            {/* Address — glass card */}
-            <Animated.View entering={FadeInDown.delay(160).duration(400).springify()}>
+            <Animated.View entering={FadeInDown.delay(200).duration(400).springify()} style={{ width: '100%' }}>
               <View
                 style={[
                   styles.addressCard,
@@ -342,21 +472,20 @@ export default function ParkScreen() {
                 <View style={[styles.addressIcon, { backgroundColor: TabColors.park + '12' }]}>
                   <Ionicons name="location-outline" size={20} color={TabColors.park} />
                 </View>
-                <Text style={[styles.addressText, { color: colors.text }]} numberOfLines={2}>
-                  {activeParking.address || `${activeParking.latitude.toFixed(4)}, ${activeParking.longitude.toFixed(4)}`}
-                </Text>
+                <View style={styles.addressContent}>
+                  <Text style={[styles.addressText, { color: colors.text }]} numberOfLines={2}>
+                    {activeParking.address || `${activeParking.latitude.toFixed(4)}, ${activeParking.longitude.toFixed(4)}`}
+                  </Text>
+                  {distance !== null && (
+                    <Text style={[styles.distanceText, { color: colors.textSecondary }]}>
+                      {formatDistance(distance)} away
+                    </Text>
+                  )}
+                </View>
               </View>
             </Animated.View>
 
-            {/* Distance */}
-            {distance !== null && (
-              <Text style={[styles.distanceText, { color: colors.textSecondary }]}>
-                {formatDistance(distance)} away
-              </Text>
-            )}
-
-            {/* Find My Car Button */}
-            <Animated.View entering={FadeInDown.delay(240).duration(400).springify()}>
+            <Animated.View entering={FadeInDown.delay(280).duration(400).springify()} style={{ width: '100%' }}>
               <AnimatedPressable
                 onPress={handleFindMyCar}
                 style={({ pressed }) => [
@@ -372,53 +501,85 @@ export default function ParkScreen() {
               </AnimatedPressable>
             </Animated.View>
 
-            {/* Clear Button */}
-            <Pressable onPress={handleClearParking} style={styles.clearButton}>
-              <Text style={[styles.clearButtonText, { color: colors.textSecondary }]}>
-                Mark as Retrieved
-              </Text>
-            </Pressable>
+            <Animated.View entering={FadeInDown.delay(360).duration(300)}>
+              <Pressable onPress={handleClearParking} style={styles.clearButton}>
+                <Text style={[styles.clearButtonText, { color: colors.textSecondary }]}>
+                  Mark as Retrieved
+                </Text>
+              </Pressable>
+            </Animated.View>
           </Animated.View>
         ) : (
-          /* ── No car parked ── */
           <Animated.View entering={FadeInUp.duration(500)} style={styles.parkContainer}>
-            <Text style={[styles.prompt, { color: colors.textSecondary }]}>
-              Tap to save your parking location
-            </Text>
-
-            {/* Park It Button */}
-            <Animated.View style={buttonAnimStyle}>
-              <AnimatedPressable
-                onPress={handleParkIt}
-                disabled={loading}
-                style={({ pressed }) => [
-                  styles.parkButton,
-                  {
-                    backgroundColor: TabColors.park,
-                    transform: [{ scale: pressed ? 0.95 : 1 }],
-                    opacity: loading ? 0.7 : 1,
-                  },
-                ]}
-              >
-                {loading ? (
-                  <ActivityIndicator size="large" color="#FFFFFF" />
-                ) : (
-                  <>
-                    <Ionicons name="car" size={48} color="#FFFFFF" />
-                    <Text style={styles.parkButtonText}>PARK IT</Text>
-                  </>
-                )}
-              </AnimatedPressable>
+            <Animated.View entering={FadeInDown.delay(100).duration(400)}>
+              <Text style={[styles.prompt, { color: colors.textSecondary }]}>
+                Tap to save your parking location
+              </Text>
             </Animated.View>
 
-            {/* Success flash */}
-            <Animated.View style={[styles.successFlash, successAnimStyle]} pointerEvents="none">
-              <Ionicons name="checkmark-circle" size={64} color={colors.success} />
-              <Text style={[styles.successText, { color: colors.success }]}>Parked!</Text>
+            <View style={styles.buttonWrapper}>
+              <RippleRing delay={0} scale={1.4} />
+              <RippleRing delay={700} scale={1.4} />
+              <RippleRing delay={1400} scale={1.4} />
+
+              <Animated.View
+                style={[
+                  styles.buttonGlow,
+                  { backgroundColor: TabColors.park },
+                  buttonGlowStyle,
+                ]}
+                pointerEvents="none"
+              />
+
+              <GestureDetector gesture={parkTap}>
+                <Animated.View
+                  style={[
+                    styles.parkButton,
+                    { backgroundColor: TabColors.park },
+                    buttonAnimStyle,
+                  ]}
+                >
+                  {loading ? (
+                    <ActivityIndicator size="large" color="#FFFFFF" />
+                  ) : (
+                    <>
+                      <Ionicons name="car" size={48} color="#FFFFFF" />
+                      <Text style={styles.parkButtonText}>PARK IT</Text>
+                    </>
+                  )}
+                </Animated.View>
+              </GestureDetector>
+            </View>
+
+            <Animated.View entering={FadeInUp.delay(200).duration(400)}>
+              <Text style={[styles.hint, { color: colors.textTertiary }]}>
+                GPS location will be saved automatically
+              </Text>
             </Animated.View>
           </Animated.View>
         )}
       </View>
+
+      {showSuccess && (
+        <Animated.View
+          style={[
+            styles.successOverlay,
+            { backgroundColor: colors.background },
+            successOverlayStyle,
+          ]}
+          pointerEvents="none"
+        >
+          <Animated.View style={checkAnimStyle}>
+            <View style={[styles.successCircle, { borderColor: colors.success }]}>
+              <Ionicons name="checkmark" size={56} color={colors.success} />
+            </View>
+          </Animated.View>
+          <Text style={[styles.successTitle, { color: colors.text }]}>Parked!</Text>
+          <Text style={[styles.successSubtitle, { color: colors.textSecondary }]}>
+            Location saved successfully
+          </Text>
+        </Animated.View>
+      )}
     </SafeAreaView>
   );
 }
@@ -463,7 +624,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.xl,
   },
 
-  // ── Park state ──
   parkContainer: {
     alignItems: 'center',
     gap: Spacing.xxl,
@@ -472,6 +632,23 @@ const styles = StyleSheet.create({
     fontSize: Typography.body.fontSize,
     fontWeight: '500',
     textAlign: 'center',
+  },
+  hint: {
+    fontSize: Typography.caption1.fontSize,
+    fontWeight: '500',
+    textAlign: 'center',
+  },
+  buttonWrapper: {
+    width: 200,
+    height: 200,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  buttonGlow: {
+    position: 'absolute',
+    width: 200,
+    height: 200,
+    borderRadius: 100,
   },
   parkButton: {
     width: 200,
@@ -488,22 +665,7 @@ const styles = StyleSheet.create({
     fontWeight: '900',
     letterSpacing: 2,
   },
-  successFlash: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: Spacing.sm,
-  },
-  successText: {
-    fontSize: Typography.title2.fontSize,
-    fontWeight: '800',
-  },
 
-  // ── Parked state ──
   parkedContainer: {
     alignItems: 'center',
     gap: Spacing.md,
@@ -528,17 +690,42 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
     letterSpacing: 0.5,
   },
-  timer: {
-    fontSize: 56,
+
+  timerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: Spacing.lg,
+    marginBottom: Spacing.xs,
+  },
+  timerDigitGroup: {
+    alignItems: 'center',
+    gap: 4,
+  },
+  timerDigitBox: {
+    width: 64,
+    height: 72,
+    borderRadius: BorderRadius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  timerDigitText: {
+    fontSize: 36,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
-    marginTop: Spacing.lg,
   },
-  timerLabel: {
-    fontSize: Typography.footnote.fontSize,
-    fontWeight: '500',
-    marginTop: -Spacing.sm,
+  timerDigitLabel: {
+    fontSize: 10,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
   },
+  timerSeparator: {
+    fontSize: 28,
+    fontWeight: '300',
+    marginHorizontal: 6,
+    marginBottom: 18,
+  },
+
   addressCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -547,8 +734,7 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.md,
     borderRadius: BorderRadius.lg,
     borderWidth: 1,
-    marginTop: Spacing.md,
-    width: '100%',
+    marginTop: Spacing.sm,
   },
   addressIcon: {
     width: 36,
@@ -557,13 +743,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  addressText: {
+  addressContent: {
     flex: 1,
+    gap: 2,
+  },
+  addressText: {
     fontSize: Typography.body.fontSize,
     fontWeight: '500',
   },
   distanceText: {
-    fontSize: Typography.footnote.fontSize,
+    fontSize: Typography.caption1.fontSize,
     fontWeight: '600',
   },
   findButton: {
@@ -571,10 +760,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: Spacing.sm,
-    width: '100%',
     height: 56,
     borderRadius: BorderRadius.lg,
-    marginTop: Spacing.lg,
+    marginTop: Spacing.md,
     ...Shadows.md,
   },
   findButtonText: {
@@ -588,5 +776,28 @@ const styles = StyleSheet.create({
   clearButtonText: {
     fontSize: Typography.footnote.fontSize,
     fontWeight: '600',
+  },
+
+  successOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.lg,
+  },
+  successCircle: {
+    width: 100,
+    height: 100,
+    borderRadius: 50,
+    borderWidth: 3,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  successTitle: {
+    fontSize: Typography.title1.fontSize,
+    fontWeight: '800',
+  },
+  successSubtitle: {
+    fontSize: Typography.body.fontSize,
+    fontWeight: '500',
   },
 });
