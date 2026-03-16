@@ -125,6 +125,20 @@ export interface Review {
   updatedAt: string;
 }
 
+// ── Parked Car (GPS recorder) ───────────────
+
+export interface ParkedCar {
+  id: string;
+  userId: string;
+  latitude: number;
+  longitude: number;
+  address?: string;
+  note?: string;
+  parkedAt: string;       // ISO 8601
+  isActive: boolean;
+  createdAt: string;
+}
+
 // ── Search / Filters ────────────────────────
 
 export interface SearchFilters {
