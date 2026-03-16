@@ -19,13 +19,23 @@ import Animated, {
   withTiming,
   FadeIn,
   FadeInUp,
+  FadeInDown,
 } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
 import * as Location from 'expo-location';
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
 import { useStore, type DBParkedCar } from '../../lib/store';
-import { Colors, Typography, Spacing, BorderRadius, Shadows } from '../../constants/theme';
+import {
+  Colors,
+  Typography,
+  Spacing,
+  BorderRadius,
+  Shadows,
+  Glass,
+  Springs,
+  TabColors,
+} from '../../constants/theme';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
@@ -55,6 +65,7 @@ export default function ParkScreen() {
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
   const colors = isDark ? Colors.dark : Colors.light;
+  const glass = isDark ? Glass.dark : Glass.light;
 
   const session = useStore((s) => s.session);
   const activeParking = useStore((s) => s.activeParking);
@@ -272,7 +283,7 @@ export default function ParkScreen() {
     return (
       <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
         <View style={styles.centered}>
-          <ActivityIndicator size="large" color={colors.primary} />
+          <ActivityIndicator size="large" color={TabColors.park} />
         </View>
       </SafeAreaView>
     );
@@ -284,9 +295,9 @@ export default function ParkScreen() {
       <Animated.View entering={FadeIn.duration(400)} style={styles.header}>
         <Text style={[styles.logo, { color: colors.text }]}>Park It</Text>
         {userLocation && (
-          <View style={[styles.locationPill, { backgroundColor: colors.primary + '10' }]}>
-            <Ionicons name="location" size={12} color={colors.primary} />
-            <Text style={[styles.locationText, { color: colors.primary }]}>
+          <View style={[styles.locationPill, { backgroundColor: TabColors.park + '12' }]}>
+            <Ionicons name="location" size={12} color={TabColors.park} />
+            <Text style={[styles.locationText, { color: TabColors.park }]}>
               {userLocation.latitude.toFixed(3)}, {userLocation.longitude.toFixed(3)}
             </Text>
           </View>
@@ -297,23 +308,45 @@ export default function ParkScreen() {
         {activeParking ? (
           /* ── Car is parked ── */
           <Animated.View entering={FadeInUp.duration(500)} style={styles.parkedContainer}>
-            {/* Status */}
-            <View style={[styles.statusCard, { backgroundColor: isDark ? '#1A2E1A' : '#ECFDF5', borderColor: colors.success + '30' }]}>
-              <View style={[styles.statusDot, { backgroundColor: colors.success }]} />
-              <Text style={[styles.statusText, { color: colors.success }]}>Car Parked</Text>
-            </View>
+            {/* Status badge */}
+            <Animated.View entering={FadeInDown.delay(80).duration(400)}>
+              <View
+                style={[
+                  styles.statusCard,
+                  {
+                    backgroundColor: glass.background,
+                    borderColor: colors.success + '30',
+                  },
+                ]}
+              >
+                <View style={[styles.statusDot, { backgroundColor: colors.success }]} />
+                <Text style={[styles.statusText, { color: colors.success }]}>Car Parked</Text>
+              </View>
+            </Animated.View>
 
             {/* Timer */}
             <Text style={[styles.timer, { color: colors.text }]}>{elapsedTime}</Text>
             <Text style={[styles.timerLabel, { color: colors.textSecondary }]}>Time parked</Text>
 
-            {/* Address */}
-            <View style={[styles.addressCard, { backgroundColor: isDark ? '#1F1F1F' : '#F5F5F5', borderColor: isDark ? '#2E2E2E' : '#E5E5E5' }]}>
-              <Ionicons name="location-outline" size={20} color={colors.textSecondary} />
-              <Text style={[styles.addressText, { color: colors.text }]} numberOfLines={2}>
-                {activeParking.address || `${activeParking.latitude.toFixed(4)}, ${activeParking.longitude.toFixed(4)}`}
-              </Text>
-            </View>
+            {/* Address — glass card */}
+            <Animated.View entering={FadeInDown.delay(160).duration(400).springify()}>
+              <View
+                style={[
+                  styles.addressCard,
+                  {
+                    backgroundColor: glass.background,
+                    borderColor: glass.border,
+                  },
+                ]}
+              >
+                <View style={[styles.addressIcon, { backgroundColor: TabColors.park + '12' }]}>
+                  <Ionicons name="location-outline" size={20} color={TabColors.park} />
+                </View>
+                <Text style={[styles.addressText, { color: colors.text }]} numberOfLines={2}>
+                  {activeParking.address || `${activeParking.latitude.toFixed(4)}, ${activeParking.longitude.toFixed(4)}`}
+                </Text>
+              </View>
+            </Animated.View>
 
             {/* Distance */}
             {distance !== null && (
@@ -323,21 +356,21 @@ export default function ParkScreen() {
             )}
 
             {/* Find My Car Button */}
-            <AnimatedPressable
-              onPress={handleFindMyCar}
-              style={({ pressed }) => [
-                styles.findButton,
-                {
-                  backgroundColor: colors.primary,
-                  transform: [{ scale: pressed ? 0.97 : 1 }],
-                },
-              ]}
-            >
-              <Ionicons name="navigate" size={22} color={isDark ? '#0A0A0A' : '#FFFFFF'} />
-              <Text style={[styles.findButtonText, { color: isDark ? '#0A0A0A' : '#FFFFFF' }]}>
-                Find My Car
-              </Text>
-            </AnimatedPressable>
+            <Animated.View entering={FadeInDown.delay(240).duration(400).springify()}>
+              <AnimatedPressable
+                onPress={handleFindMyCar}
+                style={({ pressed }) => [
+                  styles.findButton,
+                  {
+                    backgroundColor: TabColors.park,
+                    transform: [{ scale: pressed ? 0.97 : 1 }],
+                  },
+                ]}
+              >
+                <Ionicons name="navigate" size={22} color="#FFFFFF" />
+                <Text style={styles.findButtonText}>Find My Car</Text>
+              </AnimatedPressable>
+            </Animated.View>
 
             {/* Clear Button */}
             <Pressable onPress={handleClearParking} style={styles.clearButton}>
@@ -361,20 +394,18 @@ export default function ParkScreen() {
                 style={({ pressed }) => [
                   styles.parkButton,
                   {
-                    backgroundColor: colors.primary,
+                    backgroundColor: TabColors.park,
                     transform: [{ scale: pressed ? 0.95 : 1 }],
                     opacity: loading ? 0.7 : 1,
                   },
                 ]}
               >
                 {loading ? (
-                  <ActivityIndicator size="large" color={isDark ? '#0A0A0A' : '#FFFFFF'} />
+                  <ActivityIndicator size="large" color="#FFFFFF" />
                 ) : (
                   <>
-                    <Ionicons name="car" size={48} color={isDark ? '#0A0A0A' : '#FFFFFF'} />
-                    <Text style={[styles.parkButtonText, { color: isDark ? '#0A0A0A' : '#FFFFFF' }]}>
-                      PARK IT
-                    </Text>
+                    <Ionicons name="car" size={48} color="#FFFFFF" />
+                    <Text style={styles.parkButtonText}>PARK IT</Text>
                   </>
                 )}
               </AnimatedPressable>
@@ -452,6 +483,7 @@ const styles = StyleSheet.create({
     ...Shadows.xl,
   },
   parkButtonText: {
+    color: '#FFFFFF',
     fontSize: 28,
     fontWeight: '900',
     letterSpacing: 2,
@@ -518,6 +550,13 @@ const styles = StyleSheet.create({
     marginTop: Spacing.md,
     width: '100%',
   },
+  addressIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   addressText: {
     flex: 1,
     fontSize: Typography.body.fontSize,
@@ -539,6 +578,7 @@ const styles = StyleSheet.create({
     ...Shadows.md,
   },
   findButtonText: {
+    color: '#FFFFFF',
     fontSize: Typography.title3.fontSize,
     fontWeight: '700',
   },

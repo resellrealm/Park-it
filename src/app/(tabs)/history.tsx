@@ -12,14 +12,28 @@ import {
   Linking,
   Platform,
 } from 'react-native';
-import Animated, { FadeInUp } from 'react-native-reanimated';
+import Animated, {
+  FadeIn,
+  FadeInDown,
+  FadeInUp,
+  useSharedValue,
+  useAnimatedStyle,
+  withSpring,
+} from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
 import { useStore, type DBParkedCar } from '../../lib/store';
-import { Colors, Typography, Spacing, BorderRadius, Shadows } from '../../constants/theme';
-
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+import {
+  Colors,
+  Typography,
+  Spacing,
+  BorderRadius,
+  Glass,
+  Springs,
+  TabColors,
+} from '../../constants/theme';
+import { GlassCard } from '../../components/ui/GlassCard';
 
 function formatDuration(parkedAt: string): string {
   const ms = Date.now() - new Date(parkedAt).getTime();
@@ -54,55 +68,84 @@ function formatTime(dateStr: string): string {
 
 function HistoryCard({
   item,
+  index,
   isDark,
   colors,
+  glass,
   onPress,
 }: {
   item: DBParkedCar;
+  index: number;
   isDark: boolean;
   colors: (typeof Colors)['light'] | (typeof Colors)['dark'];
+  glass: (typeof Glass)['light'] | (typeof Glass)['dark'];
   onPress: () => void;
 }) {
+  const scale = useSharedValue(1);
+
+  const animatedStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.value }],
+  }));
+
+  const handlePressIn = () => {
+    scale.value = withSpring(0.98, Springs.button);
+  };
+
+  const handlePressOut = () => {
+    scale.value = withSpring(1, Springs.button);
+  };
+
   return (
-    <AnimatedPressable
-      entering={FadeInUp.duration(300)}
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.card,
-        {
-          backgroundColor: isDark ? '#1F1F1F' : '#FFFFFF',
-          borderColor: isDark ? '#2E2E2E' : '#E5E5E5',
-          transform: [{ scale: pressed ? 0.98 : 1 }],
-        },
-      ]}
+    <Animated.View
+      entering={FadeInDown.delay(index * 80).duration(400).springify()}
     >
-      <View style={[styles.cardIcon, { backgroundColor: colors.primary + '10' }]}>
-        <Ionicons name="location-outline" size={22} color={colors.primary} />
-      </View>
+      <Pressable
+        onPress={() => {
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+          onPress();
+        }}
+        onPressIn={handlePressIn}
+        onPressOut={handlePressOut}
+      >
+        <Animated.View
+          style={[
+            styles.card,
+            {
+              backgroundColor: glass.background,
+              borderColor: glass.border,
+            },
+            animatedStyle,
+          ]}
+        >
+          <View style={[styles.cardIcon, { backgroundColor: TabColors.park + '12' }]}>
+            <Ionicons name="location-outline" size={22} color={TabColors.park} />
+          </View>
 
-      <View style={styles.cardContent}>
-        <Text style={[styles.cardAddress, { color: colors.text }]} numberOfLines={1}>
-          {item.address || `${item.latitude.toFixed(4)}, ${item.longitude.toFixed(4)}`}
-        </Text>
-        <View style={styles.cardMeta}>
-          <Text style={[styles.cardMetaText, { color: colors.textSecondary }]}>
-            {formatDate(item.parked_at)} at {formatTime(item.parked_at)}
-          </Text>
-        </View>
-        {item.note ? (
-          <Text style={[styles.cardNote, { color: colors.textTertiary }]} numberOfLines={1}>
-            {item.note}
-          </Text>
-        ) : null}
-      </View>
+          <View style={styles.cardContent}>
+            <Text style={[styles.cardAddress, { color: colors.text }]} numberOfLines={1}>
+              {item.address || `${item.latitude.toFixed(4)}, ${item.longitude.toFixed(4)}`}
+            </Text>
+            <View style={styles.cardMeta}>
+              <Text style={[styles.cardMetaText, { color: colors.textSecondary }]}>
+                {formatDate(item.parked_at)} at {formatTime(item.parked_at)}
+              </Text>
+            </View>
+            {item.note ? (
+              <Text style={[styles.cardNote, { color: colors.textTertiary }]} numberOfLines={1}>
+                {item.note}
+              </Text>
+            ) : null}
+          </View>
 
-      <View style={styles.cardRight}>
-        <Text style={[styles.cardDuration, { color: colors.primary }]}>
-          {formatDuration(item.parked_at)}
-        </Text>
-        <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
-      </View>
-    </AnimatedPressable>
+          <View style={styles.cardRight}>
+            <Text style={[styles.cardDuration, { color: TabColors.park }]}>
+              {formatDuration(item.parked_at)}
+            </Text>
+            <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
+          </View>
+        </Animated.View>
+      </Pressable>
+    </Animated.View>
   );
 }
 
@@ -110,6 +153,7 @@ export default function HistoryScreen() {
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
   const colors = isDark ? Colors.dark : Colors.light;
+  const glass = isDark ? Glass.dark : Glass.light;
 
   const parkingHistory = useStore((s) => s.parkingHistory);
   const setParkingHistory = useStore((s) => s.setParkingHistory);
@@ -161,20 +205,21 @@ export default function HistoryScreen() {
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
-      <View style={styles.header}>
+      {/* Header */}
+      <Animated.View entering={FadeIn.duration(400)} style={styles.header}>
         <Text style={[styles.title, { color: colors.text }]}>History</Text>
         {parkingHistory.length > 0 && (
-          <View style={[styles.countBadge, { backgroundColor: colors.primary + '15' }]}>
-            <Text style={[styles.countText, { color: colors.primary }]}>
+          <View style={[styles.countBadge, { backgroundColor: TabColors.history + '15' }]}>
+            <Text style={[styles.countText, { color: TabColors.history }]}>
               {parkingHistory.length} sessions
             </Text>
           </View>
         )}
-      </View>
+      </Animated.View>
 
       {loading ? (
         <View style={styles.centered}>
-          <ActivityIndicator size="large" color={colors.primary} />
+          <ActivityIndicator size="large" color={TabColors.park} />
           <Text style={[styles.loadingText, { color: colors.textSecondary }]}>
             Loading history...
           </Text>
@@ -183,11 +228,13 @@ export default function HistoryScreen() {
         <FlatList
           data={parkingHistory}
           keyExtractor={(item) => item.id}
-          renderItem={({ item }) => (
+          renderItem={({ item, index }) => (
             <HistoryCard
               item={item}
+              index={index}
               isDark={isDark}
               colors={colors}
+              glass={glass}
               onPress={() => openDirections(item.latitude, item.longitude)}
             />
           )}
@@ -197,7 +244,7 @@ export default function HistoryScreen() {
             <RefreshControl
               refreshing={refreshing}
               onRefresh={onRefresh}
-              tintColor={colors.primary}
+              tintColor={TabColors.park}
             />
           }
           ListEmptyComponent={

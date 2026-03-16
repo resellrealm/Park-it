@@ -14,13 +14,22 @@ import {
   Modal,
   ActivityIndicator,
 } from 'react-native';
-import Animated, { FadeIn, FadeInDown, FadeInUp } from 'react-native-reanimated';
+import Animated, {
+  FadeIn,
+  FadeInDown,
+  FadeInUp,
+  useSharedValue,
+  useAnimatedStyle,
+  withSpring,
+} from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
 import { useStore } from '../../lib/store';
-import { Colors, Typography, Spacing, BorderRadius, Shadows } from '../../constants/theme';
+import { Colors, Typography, Spacing, BorderRadius, Glass, Springs, TabColors } from '../../constants/theme';
+import { GlassCard } from '../../components/ui/GlassCard';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
@@ -37,10 +46,12 @@ export default function ProfileScreen() {
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
   const colors = isDark ? Colors.dark : Colors.light;
+  const glass = isDark ? Glass.dark : Glass.light;
 
   const session = useStore((s) => s.session);
   const user = useStore((s) => s.user);
   const favorites = useStore((s) => s.favorites);
+  const parkingHistory = useStore((s) => s.parkingHistory);
   const setSession = useStore((s) => s.setSession);
   const setUser = useStore((s) => s.setUser);
 
@@ -66,6 +77,11 @@ export default function ProfileScreen() {
     .join('')
     .toUpperCase()
     .slice(0, 2);
+
+  // Member since
+  const memberSince = user?.created_at
+    ? new Date(user.created_at).toLocaleDateString(undefined, { month: 'short', year: 'numeric' })
+    : '';
 
   const fetchVehicles = useCallback(async () => {
     if (!session?.user?.id) return;
@@ -169,34 +185,76 @@ export default function ProfileScreen() {
     ]);
   };
 
+  // Animated sign-out button
+  const signOutScale = useSharedValue(1);
+  const signOutAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: signOutScale.value }],
+  }));
+
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={TabColors.profile} />
         }
       >
-        {/* Header */}
+        {/* Header with settings gear */}
         <Animated.View entering={FadeInUp.duration(400)} style={styles.header}>
           <Text style={[styles.headerTitle, { color: colors.text }]}>Profile</Text>
+          <Pressable
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            }}
+            hitSlop={8}
+            style={[styles.gearButton, { backgroundColor: glass.background, borderColor: glass.border }]}
+          >
+            <Ionicons name="settings-outline" size={20} color={colors.textSecondary} />
+          </Pressable>
         </Animated.View>
 
-        {/* Avatar / User Info */}
-        <Animated.View entering={FadeInDown.delay(100).duration(400)} style={styles.profileSection}>
-          <View style={[styles.avatar, { backgroundColor: colors.primary }]}>
-            <Text style={styles.avatarText}>{initials}</Text>
+        {/* Avatar with colored ring + User Info */}
+        <Animated.View entering={FadeInDown.delay(80).duration(400)} style={styles.profileSection}>
+          <View style={styles.avatarRing}>
+            <LinearGradient
+              colors={['#2D6CDF', '#5B9BF5', '#2D6CDF']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.avatarGradientRing}
+            >
+              <View style={[styles.avatarInner, { backgroundColor: colors.background }]}>
+                <View style={[styles.avatar, { backgroundColor: TabColors.profile }]}>
+                  <Text style={styles.avatarText}>{initials}</Text>
+                </View>
+              </View>
+            </LinearGradient>
           </View>
-          <Text style={[styles.userName, { color: colors.text }]}>{userName}</Text>
-          <Text style={[styles.userEmail, { color: colors.textSecondary }]}>{userEmail}</Text>
 
-          <View style={styles.statsRow}>
+          <Text style={[styles.userName, { color: colors.text }]}>{userName}</Text>
+          {memberSince ? (
+            <View style={[styles.memberBadge, { backgroundColor: TabColors.park + '15' }]}>
+              <Ionicons name="calendar-outline" size={12} color={TabColors.park} />
+              <Text style={[styles.memberBadgeText, { color: TabColors.park }]}>
+                Member since {memberSince}
+              </Text>
+            </View>
+          ) : null}
+
+          {/* Stats row */}
+          <View style={[styles.statsRow, { backgroundColor: glass.background, borderColor: glass.border }]}>
+            <View style={styles.statItem}>
+              <Text style={[styles.statValue, { color: colors.text }]}>
+                {parkingHistory?.length ?? 0}
+              </Text>
+              <Text style={[styles.statLabel, { color: colors.textSecondary }]}>Total Parks</Text>
+            </View>
+            <View style={[styles.statDivider, { backgroundColor: glass.border }]} />
             <View style={styles.statItem}>
               <Text style={[styles.statValue, { color: colors.text }]}>{vehicles.length}</Text>
               <Text style={[styles.statLabel, { color: colors.textSecondary }]}>Vehicles</Text>
             </View>
-            <View style={[styles.statDivider, { backgroundColor: isDark ? '#2E2E2E' : '#E5E5E5' }]} />
+            <View style={[styles.statDivider, { backgroundColor: glass.border }]} />
             <View style={styles.statItem}>
               <Text style={[styles.statValue, { color: colors.text }]}>
                 {favorites?.length ?? 0}
@@ -206,54 +264,47 @@ export default function ProfileScreen() {
           </View>
         </Animated.View>
 
-        {/* My Vehicles */}
-        <Animated.View entering={FadeInDown.delay(200).duration(400)}>
+        {/* My Vehicles — glass card */}
+        <GlassCard delay={160} style={styles.sectionCard}>
           <View style={styles.sectionHeader}>
-            <Text style={[styles.sectionTitle, { color: colors.text }]}>My Vehicles</Text>
+            <View style={styles.sectionLeft}>
+              <Ionicons name="car-sport" size={18} color={TabColors.park} />
+              <Text style={[styles.sectionTitle, { color: colors.text }]}>My Vehicles</Text>
+            </View>
             <Pressable
               onPress={() => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                 setShowAddVehicle(true);
               }}
-              style={[styles.addButton, { backgroundColor: colors.primary + '15' }]}
+              style={[styles.addButton, { backgroundColor: TabColors.park + '15' }]}
             >
-              <Ionicons name="add" size={18} color={colors.primary} />
-              <Text style={[styles.addButtonText, { color: colors.primary }]}>Add</Text>
+              <Ionicons name="add" size={16} color={TabColors.park} />
+              <Text style={[styles.addButtonText, { color: TabColors.park }]}>Add</Text>
             </Pressable>
           </View>
 
           {vehicles.length === 0 ? (
-            <View
-              style={[
-                styles.emptyVehicles,
-                {
-                  backgroundColor: isDark ? '#1F1F1F' : '#F5F5F5',
-                  borderColor: isDark ? '#2E2E2E' : '#E5E5E5',
-                },
-              ]}
-            >
-              <Ionicons name="car-outline" size={32} color={colors.textSecondary} />
+            <View style={[styles.emptyVehicles, { borderColor: glass.border }]}>
+              <Ionicons name="car-outline" size={28} color={colors.textTertiary} />
               <Text style={[styles.emptyVehiclesText, { color: colors.textSecondary }]}>
                 No vehicles added yet
               </Text>
             </View>
           ) : (
-            vehicles.map((vehicle) => (
+            vehicles.map((vehicle, idx) => (
               <Pressable
                 key={vehicle.id}
                 onLongPress={() => handleDeleteVehicle(vehicle)}
                 style={[
-                  styles.vehicleCard,
-                  {
-                    backgroundColor: isDark ? '#1F1F1F' : '#FFFFFF',
-                    borderColor: isDark ? '#2E2E2E' : '#E5E5E5',
+                  styles.vehicleRow,
+                  idx < vehicles.length - 1 && {
+                    borderBottomWidth: StyleSheet.hairlineWidth,
+                    borderBottomColor: glass.border,
                   },
                 ]}
               >
-                <View
-                  style={[styles.vehicleIcon, { backgroundColor: colors.primary + '15' }]}
-                >
-                  <Ionicons name="car-sport" size={22} color={colors.primary} />
+                <View style={[styles.vehicleIcon, { backgroundColor: TabColors.park + '12' }]}>
+                  <Ionicons name="car-sport" size={20} color={TabColors.park} />
                 </View>
                 <View style={styles.vehicleInfo}>
                   <Text style={[styles.vehicleName, { color: colors.text }]}>
@@ -261,116 +312,113 @@ export default function ProfileScreen() {
                   </Text>
                   <Text style={[styles.vehiclePlate, { color: colors.textSecondary }]}>
                     {vehicle.plate_number}
-                    {vehicle.color ? ` - ${vehicle.color}` : ''}
+                    {vehicle.color ? ` \u00B7 ${vehicle.color}` : ''}
                   </Text>
                 </View>
-                <Pressable
-                  onPress={() => handleDeleteVehicle(vehicle)}
-                  hitSlop={8}
-                >
-                  <Ionicons name="trash-outline" size={18} color={colors.error} />
+                <Pressable onPress={() => handleDeleteVehicle(vehicle)} hitSlop={8}>
+                  <Ionicons name="trash-outline" size={16} color={colors.error} />
                 </Pressable>
               </Pressable>
             ))
           )}
-        </Animated.View>
+        </GlassCard>
 
-        {/* Settings */}
-        <Animated.View entering={FadeInDown.delay(300).duration(400)}>
+        {/* Settings — glass card */}
+        <GlassCard delay={240} style={styles.sectionCard}>
           <View style={styles.sectionHeader}>
-            <Text style={[styles.sectionTitle, { color: colors.text }]}>Settings</Text>
-          </View>
-
-          <View
-            style={[
-              styles.settingsCard,
-              {
-                backgroundColor: isDark ? '#1F1F1F' : '#FFFFFF',
-                borderColor: isDark ? '#2E2E2E' : '#E5E5E5',
-              },
-            ]}
-          >
-            <View style={styles.settingRow}>
-              <View style={styles.settingLeft}>
-                <Ionicons name="notifications-outline" size={20} color={colors.textSecondary} />
-                <Text style={[styles.settingLabel, { color: colors.text }]}>
-                  Push Notifications
-                </Text>
-              </View>
-              <Switch
-                value={notifications}
-                onValueChange={(v) => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  setNotifications(v);
-                }}
-                trackColor={{ false: isDark ? '#2E2E2E' : '#E5E5E5', true: colors.primary + '60' }}
-                thumbColor={notifications ? colors.primary : isDark ? '#525252' : '#D4D4D4'}
-              />
-            </View>
-
-            <View style={[styles.settingDivider, { backgroundColor: isDark ? '#2E2E2E' : '#F0F0F0' }]} />
-
-            <View style={styles.settingRow}>
-              <View style={styles.settingLeft}>
-                <Ionicons name="location-outline" size={20} color={colors.textSecondary} />
-                <Text style={[styles.settingLabel, { color: colors.text }]}>
-                  Location Services
-                </Text>
-              </View>
-              <Switch
-                value={locationTracking}
-                onValueChange={(v) => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  setLocationTracking(v);
-                }}
-                trackColor={{ false: isDark ? '#2E2E2E' : '#E5E5E5', true: colors.primary + '60' }}
-                thumbColor={locationTracking ? colors.primary : isDark ? '#525252' : '#D4D4D4'}
-              />
-            </View>
-
-            <View style={[styles.settingDivider, { backgroundColor: isDark ? '#2E2E2E' : '#F0F0F0' }]} />
-
-            <View style={styles.settingRow}>
-              <View style={styles.settingLeft}>
-                <Ionicons name="moon-outline" size={20} color={colors.textSecondary} />
-                <Text style={[styles.settingLabel, { color: colors.text }]}>
-                  Dark Mode Override
-                </Text>
-              </View>
-              <Switch
-                value={darkModeOverride}
-                onValueChange={(v) => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  setDarkModeOverride(v);
-                }}
-                trackColor={{ false: isDark ? '#2E2E2E' : '#E5E5E5', true: colors.primary + '60' }}
-                thumbColor={darkModeOverride ? colors.primary : isDark ? '#525252' : '#D4D4D4'}
-              />
+            <View style={styles.sectionLeft}>
+              <Ionicons name="cog-outline" size={18} color={TabColors.history} />
+              <Text style={[styles.sectionTitle, { color: colors.text }]}>Settings</Text>
             </View>
           </View>
-        </Animated.View>
 
-        {/* Sign Out */}
-        <Animated.View entering={FadeInDown.delay(400).duration(400)} style={styles.signOutSection}>
-          <AnimatedPressable
+          <SettingToggle
+            icon="moon-outline"
+            label="Dark Mode"
+            value={darkModeOverride}
+            onValueChange={(v) => {
+              Haptics.selectionAsync();
+              setDarkModeOverride(v);
+            }}
+            colors={colors}
+            isDark={isDark}
+            accentColor={TabColors.profile}
+            glass={glass}
+          />
+          <SettingToggle
+            icon="notifications-outline"
+            label="Notifications"
+            value={notifications}
+            onValueChange={(v) => {
+              Haptics.selectionAsync();
+              setNotifications(v);
+            }}
+            colors={colors}
+            isDark={isDark}
+            accentColor={TabColors.park}
+            glass={glass}
+            showDivider
+          />
+          <SettingToggle
+            icon="location-outline"
+            label="Location Services"
+            value={locationTracking}
+            onValueChange={(v) => {
+              Haptics.selectionAsync();
+              setLocationTracking(v);
+            }}
+            colors={colors}
+            isDark={isDark}
+            accentColor={TabColors.park}
+            glass={glass}
+            showDivider
+          />
+        </GlassCard>
+
+        {/* Support — glass card */}
+        <GlassCard delay={320} style={styles.sectionCard}>
+          <View style={styles.sectionHeader}>
+            <View style={styles.sectionLeft}>
+              <Ionicons name="help-buoy-outline" size={18} color={TabColors.profile} />
+              <Text style={[styles.sectionTitle, { color: colors.text }]}>Support</Text>
+            </View>
+          </View>
+
+          <SupportRow icon="help-circle-outline" label="Help Center" colors={colors} glass={glass} />
+          <SupportRow icon="document-text-outline" label="Terms of Service" colors={colors} glass={glass} showDivider />
+          <SupportRow icon="shield-checkmark-outline" label="Privacy Policy" colors={colors} glass={glass} showDivider />
+        </GlassCard>
+
+        {/* Sign Out — destructive glass card */}
+        <Animated.View entering={FadeInDown.delay(400).duration(400)}>
+          <Pressable
+            onPressIn={() => {
+              signOutScale.value = withSpring(0.97, Springs.button);
+            }}
+            onPressOut={() => {
+              signOutScale.value = withSpring(1, Springs.button);
+            }}
             onPress={handleSignOut}
-            style={({ pressed }) => [
-              styles.signOutButton,
-              {
-                backgroundColor: colors.error + '10',
-                borderColor: colors.error + '30',
-                transform: [{ scale: pressed ? 0.97 : 1 }],
-              },
-            ]}
           >
-            <Ionicons name="log-out-outline" size={20} color={colors.error} />
-            <Text style={styles.signOutText}>Sign Out</Text>
-          </AnimatedPressable>
-
-          <Text style={[styles.version, { color: colors.textSecondary }]}>
-            Park-It v1.0.0
-          </Text>
+            <Animated.View
+              style={[
+                styles.signOutCard,
+                {
+                  backgroundColor: isDark ? 'rgba(220, 38, 38, 0.12)' : 'rgba(220, 38, 38, 0.06)',
+                  borderColor: isDark ? 'rgba(220, 38, 38, 0.25)' : 'rgba(220, 38, 38, 0.15)',
+                },
+                signOutAnimStyle,
+              ]}
+            >
+              <Ionicons name="log-out-outline" size={20} color={colors.error} />
+              <Text style={[styles.signOutText, { color: colors.error }]}>Sign Out</Text>
+            </Animated.View>
+          </Pressable>
         </Animated.View>
+
+        <Text style={[styles.version, { color: colors.textTertiary }]}>
+          Park-It v1.0.0
+        </Text>
       </ScrollView>
 
       {/* Add Vehicle Modal */}
@@ -394,8 +442,8 @@ export default function ProfileScreen() {
                 style={[
                   styles.inputContainer,
                   {
-                    backgroundColor: isDark ? '#1F1F1F' : '#F5F5F5',
-                    borderColor: isDark ? '#2E2E2E' : '#E5E5E5',
+                    backgroundColor: glass.background,
+                    borderColor: glass.border,
                   },
                 ]}
               >
@@ -417,8 +465,8 @@ export default function ProfileScreen() {
                   style={[
                     styles.inputContainer,
                     {
-                      backgroundColor: isDark ? '#1F1F1F' : '#F5F5F5',
-                      borderColor: isDark ? '#2E2E2E' : '#E5E5E5',
+                      backgroundColor: glass.background,
+                      borderColor: glass.border,
                     },
                   ]}
                 >
@@ -437,8 +485,8 @@ export default function ProfileScreen() {
                   style={[
                     styles.inputContainer,
                     {
-                      backgroundColor: isDark ? '#1F1F1F' : '#F5F5F5',
-                      borderColor: isDark ? '#2E2E2E' : '#E5E5E5',
+                      backgroundColor: glass.background,
+                      borderColor: glass.border,
                     },
                   ]}
                 >
@@ -459,8 +507,8 @@ export default function ProfileScreen() {
                 style={[
                   styles.inputContainer,
                   {
-                    backgroundColor: isDark ? '#1F1F1F' : '#F5F5F5',
-                    borderColor: isDark ? '#2E2E2E' : '#E5E5E5',
+                    backgroundColor: glass.background,
+                    borderColor: glass.border,
                   },
                 ]}
               >
@@ -480,7 +528,7 @@ export default function ProfileScreen() {
               style={[
                 styles.saveButton,
                 {
-                  backgroundColor: colors.primary,
+                  backgroundColor: TabColors.park,
                   opacity: addingVehicle ? 0.7 : 1,
                 },
               ]}
@@ -498,15 +546,102 @@ export default function ProfileScreen() {
   );
 }
 
+// ── Sub-components ──────────────────────────────────
+
+function SettingToggle({
+  icon,
+  label,
+  value,
+  onValueChange,
+  colors,
+  isDark,
+  accentColor,
+  glass,
+  showDivider,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+  value: boolean;
+  onValueChange: (v: boolean) => void;
+  colors: any;
+  isDark: boolean;
+  accentColor: string;
+  glass: any;
+  showDivider?: boolean;
+}) {
+  return (
+    <>
+      {showDivider && (
+        <View style={[styles.settingDivider, { backgroundColor: glass.border }]} />
+      )}
+      <View style={styles.settingRow}>
+        <View style={styles.settingLeft}>
+          <View style={[styles.iconCircle, { backgroundColor: accentColor + '15' }]}>
+            <Ionicons name={icon} size={20} color={accentColor} />
+          </View>
+          <Text style={[styles.settingLabel, { color: colors.text }]}>{label}</Text>
+        </View>
+        <Switch
+          value={value}
+          onValueChange={onValueChange}
+          trackColor={{ false: isDark ? '#2E2E2E' : '#E5E5E5', true: accentColor + '50' }}
+          thumbColor={value ? accentColor : isDark ? '#525252' : '#D4D4D4'}
+        />
+      </View>
+    </>
+  );
+}
+
+function SupportRow({
+  icon,
+  label,
+  colors,
+  glass,
+  showDivider,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+  colors: any;
+  glass: any;
+  showDivider?: boolean;
+}) {
+  return (
+    <>
+      {showDivider && (
+        <View style={[styles.settingDivider, { backgroundColor: glass.border }]} />
+      )}
+      <Pressable
+        style={styles.supportRow}
+        onPress={() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)}
+      >
+        <View style={styles.settingLeft}>
+          <View style={[styles.iconCircle, { backgroundColor: TabColors.profile + '15' }]}>
+            <Ionicons name={icon} size={20} color={TabColors.profile} />
+          </View>
+          <Text style={[styles.settingLabel, { color: colors.text }]}>{label}</Text>
+        </View>
+        <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
+      </Pressable>
+    </>
+  );
+}
+
+// ── Styles ──────────────────────────────────────────
+
 const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
   scrollContent: {
-    paddingHorizontal: Spacing.lg,
-    paddingBottom: Spacing.xxl,
+    paddingHorizontal: 16,
+    paddingBottom: 32,
   },
+
+  // Header
   header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     paddingTop: Spacing.md,
     paddingBottom: Spacing.sm,
     paddingHorizontal: Spacing.xs,
@@ -516,172 +651,229 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     letterSpacing: -0.5,
   },
-  // Profile
-  profileSection: {
-    alignItems: 'center',
-    paddingVertical: Spacing.xl,
-  },
-  avatar: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
+  gearButton: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     alignItems: 'center',
     justifyContent: 'center',
+    borderWidth: 1,
+  },
+
+  // Profile section
+  profileSection: {
+    alignItems: 'center',
+    paddingTop: Spacing.lg,
+    paddingBottom: Spacing.md,
+  },
+  avatarRing: {
     marginBottom: Spacing.md,
+  },
+  avatarGradientRing: {
+    width: 112,
+    height: 112,
+    borderRadius: 56,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarInner: {
+    width: 106,
+    height: 106,
+    borderRadius: 53,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatar: {
+    width: 100,
+    height: 100,
+    borderRadius: 50,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   avatarText: {
     color: '#FFFFFF',
-    fontSize: 28,
+    fontSize: 36,
     fontWeight: '800',
   },
   userName: {
-    fontSize: Typography.title1.fontSize,
+    fontSize: Typography.title2.fontSize,
     fontWeight: '700',
+    marginBottom: 6,
   },
-  userEmail: {
-    fontSize: Typography.footnote.fontSize,
-    marginTop: 2,
+  memberBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: Spacing.sm,
+    paddingVertical: 3,
+    borderRadius: BorderRadius.full,
+    marginBottom: Spacing.lg,
   },
+  memberBadgeText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+
+  // Stats row
   statsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: Spacing.lg,
-    gap: Spacing.xl,
+    justifyContent: 'center',
+    borderRadius: BorderRadius.lg,
+    borderWidth: 1,
+    paddingVertical: 14,
+    paddingHorizontal: 8,
+    width: '100%',
   },
   statItem: {
+    flex: 1,
     alignItems: 'center',
   },
   statValue: {
-    fontSize: Typography.title1.fontSize,
+    fontSize: 22,
     fontWeight: '800',
   },
   statLabel: {
-    fontSize: Typography.caption2.fontSize,
+    fontSize: 11,
     fontWeight: '500',
     marginTop: 2,
   },
   statDivider: {
     width: 1,
-    height: 32,
+    height: 28,
   },
-  // Sections
+
+  // Glass card sections
+  sectionCard: {
+    marginTop: 12,
+  },
   sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: Spacing.md,
-    marginTop: Spacing.lg,
-    paddingHorizontal: Spacing.xs,
+    marginBottom: 10,
+  },
+  sectionLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   sectionTitle: {
-    fontSize: Typography.title3.fontSize,
+    fontSize: Typography.headline.fontSize,
     fontWeight: '700',
   },
   addButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: Spacing.md,
-    paddingVertical: Spacing.xs,
+    gap: 3,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
     borderRadius: BorderRadius.full,
   },
   addButtonText: {
-    fontSize: Typography.footnote.fontSize,
+    fontSize: 12,
     fontWeight: '600',
   },
+
   // Vehicles
   emptyVehicles: {
     alignItems: 'center',
     justifyContent: 'center',
-    padding: Spacing.xl,
-    borderRadius: BorderRadius.lg,
+    paddingVertical: Spacing.lg,
+    borderRadius: BorderRadius.md,
     borderWidth: 1,
     borderStyle: 'dashed',
-    gap: Spacing.sm,
+    gap: 6,
   },
   emptyVehiclesText: {
     fontSize: Typography.footnote.fontSize,
     fontWeight: '500',
   },
-  vehicleCard: {
+  vehicleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: Spacing.md,
-    borderRadius: BorderRadius.lg,
-    borderWidth: 1,
-    marginBottom: Spacing.sm,
+    paddingVertical: 10,
   },
   vehicleIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
+    width: 40,
+    height: 40,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: Spacing.md,
+    marginRight: 10,
   },
   vehicleInfo: {
     flex: 1,
   },
   vehicleName: {
-    fontSize: Typography.body.fontSize,
-    fontWeight: '700',
+    fontSize: 15,
+    fontWeight: '600',
   },
   vehiclePlate: {
-    fontSize: Typography.caption2.fontSize,
-    marginTop: 2,
+    fontSize: 12,
+    marginTop: 1,
   },
+
   // Settings
-  settingsCard: {
-    borderRadius: BorderRadius.lg,
-    borderWidth: 1,
-    overflow: 'hidden',
-  },
   settingRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: Spacing.md,
-    paddingVertical: Spacing.sm,
-    minHeight: 52,
+    paddingVertical: 8,
+    minHeight: 44,
   },
   settingLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.md,
+    gap: 10,
     flex: 1,
   },
   settingLabel: {
-    fontSize: Typography.body.fontSize,
+    fontSize: 15,
     fontWeight: '500',
   },
-  settingDivider: {
-    height: 1,
-    marginLeft: Spacing.md + 20 + Spacing.md,
-  },
-  // Sign Out
-  signOutSection: {
+  iconCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: 'center',
-    marginTop: Spacing.xxl,
-    gap: Spacing.md,
+    justifyContent: 'center',
   },
-  signOutButton: {
+  settingDivider: {
+    height: StyleSheet.hairlineWidth,
+    marginLeft: 56,
+  },
+
+  // Support rows
+  supportRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 10,
+    minHeight: 44,
+  },
+
+  // Sign Out
+  signOutCard: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: Spacing.sm,
-    width: '100%',
+    gap: 8,
     height: 52,
     borderRadius: BorderRadius.lg,
     borderWidth: 1,
+    marginTop: 12,
   },
   signOutText: {
-    color: Colors.light.error,
-    fontSize: Typography.body.fontSize,
+    fontSize: 16,
     fontWeight: '700',
   },
   version: {
-    fontSize: Typography.caption2.fontSize,
+    textAlign: 'center',
+    fontSize: 11,
+    marginTop: Spacing.md,
   },
+
   // Modal
   modalContainer: {
     flex: 1,
