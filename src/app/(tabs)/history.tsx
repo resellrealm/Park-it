@@ -1,0 +1,311 @@
+import { useEffect, useState, useCallback } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  Pressable,
+  SafeAreaView,
+  FlatList,
+  useColorScheme,
+  RefreshControl,
+  ActivityIndicator,
+  Linking,
+  Platform,
+} from 'react-native';
+import Animated, { FadeInUp } from 'react-native-reanimated';
+import * as Haptics from 'expo-haptics';
+import { Ionicons } from '@expo/vector-icons';
+import { supabase } from '../../lib/supabase';
+import { useStore, type DBParkedCar } from '../../lib/store';
+import { Colors, Typography, Spacing, BorderRadius, Shadows } from '../../constants/theme';
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
+function formatDuration(parkedAt: string): string {
+  const ms = Date.now() - new Date(parkedAt).getTime();
+  const totalMin = Math.floor(ms / 60000);
+  if (totalMin < 60) return `${totalMin}m`;
+  const hrs = Math.floor(totalMin / 60);
+  const mins = totalMin % 60;
+  if (hrs < 24) return `${hrs}h ${mins}m`;
+  const days = Math.floor(hrs / 24);
+  return `${days}d ${hrs % 24}h`;
+}
+
+function formatDate(dateStr: string): string {
+  const d = new Date(dateStr);
+  const now = new Date();
+  const diffMs = now.getTime() - d.getTime();
+  const diffDays = Math.floor(diffMs / 86400000);
+
+  if (diffDays === 0) return 'Today';
+  if (diffDays === 1) return 'Yesterday';
+  if (diffDays < 7) return `${diffDays} days ago`;
+
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function formatTime(dateStr: string): string {
+  return new Date(dateStr).toLocaleTimeString(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+function HistoryCard({
+  item,
+  isDark,
+  colors,
+  onPress,
+}: {
+  item: DBParkedCar;
+  isDark: boolean;
+  colors: (typeof Colors)['light'] | (typeof Colors)['dark'];
+  onPress: () => void;
+}) {
+  return (
+    <AnimatedPressable
+      entering={FadeInUp.duration(300)}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.card,
+        {
+          backgroundColor: isDark ? '#1F1F1F' : '#FFFFFF',
+          borderColor: isDark ? '#2E2E2E' : '#E5E5E5',
+          transform: [{ scale: pressed ? 0.98 : 1 }],
+        },
+      ]}
+    >
+      <View style={[styles.cardIcon, { backgroundColor: colors.primary + '10' }]}>
+        <Ionicons name="location-outline" size={22} color={colors.primary} />
+      </View>
+
+      <View style={styles.cardContent}>
+        <Text style={[styles.cardAddress, { color: colors.text }]} numberOfLines={1}>
+          {item.address || `${item.latitude.toFixed(4)}, ${item.longitude.toFixed(4)}`}
+        </Text>
+        <View style={styles.cardMeta}>
+          <Text style={[styles.cardMetaText, { color: colors.textSecondary }]}>
+            {formatDate(item.parked_at)} at {formatTime(item.parked_at)}
+          </Text>
+        </View>
+        {item.note ? (
+          <Text style={[styles.cardNote, { color: colors.textTertiary }]} numberOfLines={1}>
+            {item.note}
+          </Text>
+        ) : null}
+      </View>
+
+      <View style={styles.cardRight}>
+        <Text style={[styles.cardDuration, { color: colors.primary }]}>
+          {formatDuration(item.parked_at)}
+        </Text>
+        <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
+      </View>
+    </AnimatedPressable>
+  );
+}
+
+export default function HistoryScreen() {
+  const colorScheme = useColorScheme();
+  const isDark = colorScheme === 'dark';
+  const colors = isDark ? Colors.dark : Colors.light;
+
+  const parkingHistory = useStore((s) => s.parkingHistory);
+  const setParkingHistory = useStore((s) => s.setParkingHistory);
+  const session = useStore((s) => s.session);
+
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const fetchHistory = useCallback(async () => {
+    if (!session) return;
+    try {
+      const { data, error } = await supabase
+        .from('parked_cars')
+        .select('*')
+        .eq('is_active', false)
+        .order('parked_at', { ascending: false });
+
+      if (!error && data) {
+        setParkingHistory(data);
+      }
+    } catch {
+      // Silently handle
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [session, setParkingHistory]);
+
+  useEffect(() => {
+    fetchHistory();
+  }, [fetchHistory]);
+
+  const onRefresh = useCallback(() => {
+    setRefreshing(true);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    fetchHistory();
+  }, [fetchHistory]);
+
+  const openDirections = useCallback((lat: number, lng: number) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    const url = Platform.select({
+      ios: `maps:0,0?q=${lat},${lng}`,
+      default: `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`,
+    });
+    Linking.openURL(url);
+  }, []);
+
+  return (
+    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
+      <View style={styles.header}>
+        <Text style={[styles.title, { color: colors.text }]}>History</Text>
+        {parkingHistory.length > 0 && (
+          <View style={[styles.countBadge, { backgroundColor: colors.primary + '15' }]}>
+            <Text style={[styles.countText, { color: colors.primary }]}>
+              {parkingHistory.length} sessions
+            </Text>
+          </View>
+        )}
+      </View>
+
+      {loading ? (
+        <View style={styles.centered}>
+          <ActivityIndicator size="large" color={colors.primary} />
+          <Text style={[styles.loadingText, { color: colors.textSecondary }]}>
+            Loading history...
+          </Text>
+        </View>
+      ) : (
+        <FlatList
+          data={parkingHistory}
+          keyExtractor={(item) => item.id}
+          renderItem={({ item }) => (
+            <HistoryCard
+              item={item}
+              isDark={isDark}
+              colors={colors}
+              onPress={() => openDirections(item.latitude, item.longitude)}
+            />
+          )}
+          contentContainerStyle={styles.listContent}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+              tintColor={colors.primary}
+            />
+          }
+          ListEmptyComponent={
+            <View style={styles.centered}>
+              <Ionicons name="time-outline" size={48} color={colors.textTertiary} />
+              <Text style={[styles.emptyTitle, { color: colors.textSecondary }]}>
+                No parking history yet
+              </Text>
+              <Text style={[styles.emptySubtitle, { color: colors.textTertiary }]}>
+                Your past parking sessions will appear here
+              </Text>
+            </View>
+          }
+        />
+      )}
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: Spacing.xl,
+    paddingTop: Spacing.lg,
+    paddingBottom: Spacing.md,
+  },
+  title: {
+    fontSize: Typography.largeTitle.fontSize,
+    fontWeight: '700',
+    letterSpacing: Typography.largeTitle.letterSpacing,
+  },
+  countBadge: {
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.xs,
+    borderRadius: BorderRadius.full,
+  },
+  countText: {
+    fontSize: Typography.footnote.fontSize,
+    fontWeight: '600',
+  },
+  listContent: {
+    paddingHorizontal: Spacing.lg,
+    paddingBottom: 120,
+  },
+  card: {
+    flexDirection: 'row',
+    padding: Spacing.md,
+    borderRadius: BorderRadius.lg,
+    borderWidth: 1,
+    marginBottom: Spacing.sm,
+    alignItems: 'center',
+  },
+  cardIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: Spacing.md,
+  },
+  cardContent: {
+    flex: 1,
+    marginRight: Spacing.sm,
+  },
+  cardAddress: {
+    fontSize: Typography.body.fontSize,
+    fontWeight: '600',
+  },
+  cardMeta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 2,
+  },
+  cardMetaText: {
+    fontSize: Typography.caption1.fontSize,
+  },
+  cardNote: {
+    fontSize: Typography.caption2.fontSize,
+    marginTop: 2,
+    fontStyle: 'italic',
+  },
+  cardRight: {
+    alignItems: 'flex-end',
+    gap: 4,
+  },
+  cardDuration: {
+    fontSize: Typography.headline.fontSize,
+    fontWeight: '700',
+  },
+  centered: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingTop: 80,
+    gap: Spacing.sm,
+  },
+  loadingText: {
+    fontSize: Typography.footnote.fontSize,
+    fontWeight: '500',
+  },
+  emptyTitle: {
+    fontSize: Typography.body.fontSize,
+    fontWeight: '600',
+    marginTop: Spacing.sm,
+  },
+  emptySubtitle: {
+    fontSize: Typography.footnote.fontSize,
+  },
+});

@@ -1,563 +1,549 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   Pressable,
   SafeAreaView,
-  FlatList,
   useColorScheme,
-  Dimensions,
   ActivityIndicator,
-  RefreshControl,
+  Alert,
+  Linking,
+  Platform,
 } from 'react-native';
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
   withSpring,
+  withSequence,
+  withTiming,
+  FadeIn,
   FadeInUp,
-  runOnJS,
 } from 'react-native-reanimated';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import * as Haptics from 'expo-haptics';
 import * as Location from 'expo-location';
-import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
-import { useStore } from '../../lib/store';
+import { useStore, type DBParkedCar } from '../../lib/store';
 import { Colors, Typography, Spacing, BorderRadius, Shadows } from '../../constants/theme';
-
-const { height: SCREEN_HEIGHT } = Dimensions.get('window');
-const SHEET_COLLAPSED = 280;
-const SHEET_EXPANDED = SCREEN_HEIGHT * 0.75;
-
-type ParkingSpot = {
-  id: string;
-  name: string;
-  address: string;
-  latitude: number;
-  longitude: number;
-  price_per_hour: number;
-  total_spots: number;
-  available_spots: number;
-  type: string;
-  features: string[];
-  rating: number;
-  distance?: number;
-};
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
-function SpotCard({ spot, onPress, isDark, colors }: {
-  spot: any;
-  onPress: () => void;
-  isDark: boolean;
-  colors: any;
-}) {
-  const availability = spot.available_spots / spot.total_spots;
-  const availabilityColor =
-    availability > 0.5 ? colors.success : availability > 0.2 ? colors.warning : colors.error;
-
-  return (
-    <AnimatedPressable
-      entering={FadeInUp.duration(300)}
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.spotCard,
-        {
-          backgroundColor: isDark ? '#1F1F1F' : '#FFFFFF',
-          borderColor: isDark ? '#2E2E2E' : '#E5E5E5',
-          transform: [{ scale: pressed ? 0.98 : 1 }],
-        },
-      ]}
-    >
-      <View style={styles.spotCardLeft}>
-        <View style={[styles.spotTypeIcon, { backgroundColor: colors.primary + '15' }]}>
-          <Ionicons
-            name={
-              spot.type === 'garage'
-                ? 'business-outline'
-                : spot.type === 'lot'
-                ? 'grid-outline'
-                : 'car-outline'
-            }
-            size={22}
-            color={colors.primary}
-          />
-        </View>
-      </View>
-
-      <View style={styles.spotCardCenter}>
-        <Text style={[styles.spotName, { color: colors.text }]} numberOfLines={1}>
-          {spot.name}
-        </Text>
-        <Text style={[styles.spotAddress, { color: colors.textSecondary }]} numberOfLines={1}>
-          {spot.address}
-        </Text>
-        <View style={styles.spotMeta}>
-          <View style={styles.spotMetaItem}>
-            <Ionicons name="navigate-outline" size={12} color={colors.textSecondary} />
-            <Text style={[styles.spotMetaText, { color: colors.textSecondary }]}>
-              {spot.distance ? `${spot.distance.toFixed(1)} mi` : '--'}
-            </Text>
-          </View>
-          <View style={styles.spotMetaItem}>
-            <Ionicons name="star" size={12} color="#FFB800" />
-            <Text style={[styles.spotMetaText, { color: colors.textSecondary }]}>
-              {spot.rating?.toFixed(1) ?? 'N/A'}
-            </Text>
-          </View>
-        </View>
-      </View>
-
-      <View style={styles.spotCardRight}>
-        <Text style={[styles.spotPrice, { color: colors.text }]}>
-          ${spot.price_per_hour.toFixed(2)}
-        </Text>
-        <Text style={[styles.spotPriceLabel, { color: colors.textSecondary }]}>/hr</Text>
-        <View style={styles.availabilityContainer}>
-          <View
-            style={[
-              styles.availabilityDot,
-              { backgroundColor: availabilityColor },
-            ]}
-          />
-          <Text style={[styles.availabilityText, { color: availabilityColor }]}>
-            {spot.available_spots} left
-          </Text>
-        </View>
-      </View>
-    </AnimatedPressable>
-  );
+function getDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 3959; // Earth radius in miles
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return R * c;
 }
 
-export default function MapScreen() {
-  const router = useRouter();
+function formatDistance(miles: number): string {
+  if (miles < 0.1) {
+    const feet = Math.round(miles * 5280);
+    return `${feet} ft`;
+  }
+  return `${miles.toFixed(1)} mi`;
+}
+
+export default function ParkScreen() {
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
   const colors = isDark ? Colors.dark : Colors.light;
 
-  const nearbySpots = useStore((s) => s.nearbySpots);
-  const setNearbySpots = useStore((s) => s.setNearbySpots);
+  const session = useStore((s) => s.session);
+  const activeParking = useStore((s) => s.activeParking);
+  const setActiveParking = useStore((s) => s.setActiveParking);
+  const clearActiveParking = useStore((s) => s.clearActiveParking);
 
-  const [locationPermission, setLocationPermission] = useState(false);
-  const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number } | null>(
-    null
-  );
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+  const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [initialLoading, setInitialLoading] = useState(true);
+  const [elapsedTime, setElapsedTime] = useState('');
+  const [distance, setDistance] = useState<number | null>(null);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const sheetTranslateY = useSharedValue(SCREEN_HEIGHT - SHEET_COLLAPSED);
-  const sheetContext = useSharedValue(0);
+  // Animation values
+  const buttonScale = useSharedValue(1);
+  const successOpacity = useSharedValue(0);
 
   const requestLocation = useCallback(async () => {
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status === 'granted') {
-        setLocationPermission(true);
         const loc = await Location.getCurrentPositionAsync({});
         setUserLocation({
           latitude: loc.coords.latitude,
           longitude: loc.coords.longitude,
         });
+        return { latitude: loc.coords.latitude, longitude: loc.coords.longitude };
       }
-    } catch (e) {
+    } catch {
       // Location unavailable
     }
+    return null;
   }, []);
 
-  const fetchNearbySpots = useCallback(async () => {
-    try {
-      const { data, error } = await supabase
-        .from('parking_locations')
-        .select('*')
-        .eq('is_active', true)
-        .order('available_spots', { ascending: false })
-        .limit(20);
-
-      if (!error && data) {
-        const spotsWithDistance = data.map((spot: any) => ({
-          ...spot,
-          distance: userLocation
-            ? getDistance(
-                userLocation.latitude,
-                userLocation.longitude,
-                spot.latitude,
-                spot.longitude
-              )
-            : undefined,
-        }));
-        spotsWithDistance.sort((a: any, b: any) => (a.distance ?? 999) - (b.distance ?? 999));
-        setNearbySpots(spotsWithDistance);
+  // Fetch active parking on mount
+  useEffect(() => {
+    (async () => {
+      try {
+        const { data } = await supabase
+          .from('parked_cars')
+          .select('*')
+          .eq('is_active', true)
+          .order('parked_at', { ascending: false })
+          .limit(1);
+        if (data && data.length > 0) {
+          setActiveParking(data[0] as DBParkedCar);
+        }
+      } catch {
+        // Silently handle
+      } finally {
+        setInitialLoading(false);
       }
-    } catch (e) {
-      // Handle fetch error silently
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [userLocation, setNearbySpots]);
+    })();
+  }, [setActiveParking]);
 
+  // Get location
   useEffect(() => {
     requestLocation();
   }, [requestLocation]);
 
+  // Calculate distance to parked car
   useEffect(() => {
-    fetchNearbySpots();
-  }, [fetchNearbySpots]);
+    if (activeParking && userLocation) {
+      const d = getDistance(
+        userLocation.latitude,
+        userLocation.longitude,
+        activeParking.latitude,
+        activeParking.longitude
+      );
+      setDistance(d);
+    } else {
+      setDistance(null);
+    }
+  }, [activeParking, userLocation]);
 
-  const onRefresh = () => {
-    setRefreshing(true);
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    fetchNearbySpots();
-  };
+  // Elapsed time ticker
+  useEffect(() => {
+    if (!activeParking) {
+      setElapsedTime('');
+      if (timerRef.current) clearInterval(timerRef.current);
+      return;
+    }
 
-  const handleSpotPress = (spot: any) => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    router.push(`/(parking)/${spot.id}`);
-  };
+    const tick = () => {
+      const ms = Date.now() - new Date(activeParking.parked_at).getTime();
+      const totalSec = Math.floor(ms / 1000);
+      const hrs = Math.floor(totalSec / 3600);
+      const mins = Math.floor((totalSec % 3600) / 60);
+      const secs = totalSec % 60;
+      setElapsedTime(
+        `${hrs.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`
+      );
+    };
 
-  const panGesture = Gesture.Pan()
-    .onStart(() => {
-      sheetContext.value = sheetTranslateY.value;
-    })
-    .onUpdate((event) => {
-      const newY = sheetContext.value + event.translationY;
-      const minY = SCREEN_HEIGHT - SHEET_EXPANDED;
-      const maxY = SCREEN_HEIGHT - SHEET_COLLAPSED;
-      sheetTranslateY.value = Math.max(minY, Math.min(maxY, newY));
-    })
-    .onEnd((event) => {
-      const minY = SCREEN_HEIGHT - SHEET_EXPANDED;
-      const maxY = SCREEN_HEIGHT - SHEET_COLLAPSED;
-      const mid = (minY + maxY) / 2;
+    tick();
+    timerRef.current = setInterval(tick, 1000);
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current);
+    };
+  }, [activeParking]);
 
-      if (event.velocityY < -500) {
-        sheetTranslateY.value = withSpring(minY, { damping: 20, stiffness: 150 });
-        runOnJS(Haptics.impactAsync)(Haptics.ImpactFeedbackStyle.Light);
-      } else if (event.velocityY > 500) {
-        sheetTranslateY.value = withSpring(maxY, { damping: 20, stiffness: 150 });
-        runOnJS(Haptics.impactAsync)(Haptics.ImpactFeedbackStyle.Light);
-      } else {
-        sheetTranslateY.value = withSpring(
-          sheetTranslateY.value < mid ? minY : maxY,
-          { damping: 20, stiffness: 150 }
-        );
+  const handleParkIt = async () => {
+    if (loading) return;
+    setLoading(true);
+
+    try {
+      // Get fresh location
+      const loc = await requestLocation();
+      if (!loc) {
+        Alert.alert('Location Required', 'Please enable location services to park your car.');
+        setLoading(false);
+        return;
       }
-    });
 
-  const sheetStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: sheetTranslateY.value }],
+      // Reverse geocode
+      let address = '';
+      try {
+        const [result] = await Location.reverseGeocodeAsync(loc);
+        if (result) {
+          const parts = [result.streetNumber, result.street, result.city, result.region].filter(Boolean);
+          address = parts.join(', ') || `${loc.latitude.toFixed(4)}, ${loc.longitude.toFixed(4)}`;
+        }
+      } catch {
+        address = `${loc.latitude.toFixed(4)}, ${loc.longitude.toFixed(4)}`;
+      }
+
+      // Deactivate previous records
+      await supabase
+        .from('parked_cars')
+        .update({ is_active: false })
+        .eq('is_active', true);
+
+      // Insert new parking record
+      const { data, error } = await supabase
+        .from('parked_cars')
+        .insert({
+          user_id: session?.user?.id,
+          latitude: loc.latitude,
+          longitude: loc.longitude,
+          address,
+          is_active: true,
+        })
+        .select()
+        .single();
+
+      if (error) {
+        Alert.alert('Error', 'Failed to save parking location.');
+        return;
+      }
+
+      // Success feedback
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      buttonScale.value = withSequence(
+        withSpring(0.9, { damping: 10, stiffness: 400 }),
+        withSpring(1, { damping: 8, stiffness: 300 })
+      );
+      successOpacity.value = withSequence(
+        withTiming(1, { duration: 200 }),
+        withTiming(0, { duration: 1500 })
+      );
+
+      setActiveParking(data as DBParkedCar);
+    } catch {
+      Alert.alert('Error', 'Something went wrong. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleFindMyCar = () => {
+    if (!activeParking) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    const url = Platform.select({
+      ios: `maps:0,0?daddr=${activeParking.latitude},${activeParking.longitude}`,
+      default: `https://www.google.com/maps/dir/?api=1&destination=${activeParking.latitude},${activeParking.longitude}`,
+    });
+    Linking.openURL(url);
+  };
+
+  const handleClearParking = () => {
+    Alert.alert(
+      'Clear Parking',
+      'Mark your car as retrieved?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Clear',
+          onPress: async () => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+            if (activeParking) {
+              await supabase
+                .from('parked_cars')
+                .update({ is_active: false })
+                .eq('id', activeParking.id);
+            }
+            clearActiveParking();
+          },
+        },
+      ]
+    );
+  };
+
+  const buttonAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: buttonScale.value }],
   }));
 
-  return (
-    <View style={[styles.container, { backgroundColor: colors.background }]}>
-      {/* Map Placeholder */}
-      <View style={[styles.mapContainer, { backgroundColor: isDark ? '#141414' : '#EBEBEB' }]}>
-        <View style={styles.mapPlaceholder}>
-          <Ionicons name="map" size={64} color={isDark ? '#2E2E2E' : '#A3A3A3'} />
-          <Text style={[styles.mapPlaceholderText, { color: isDark ? '#525252' : '#737373' }]}>
-            Map View - requires react-native-maps on device
-          </Text>
-          {userLocation && (
-            <View style={styles.locationBadge}>
-              <Ionicons name="location" size={14} color={colors.primary} />
-              <Text style={styles.locationBadgeText}>
-                {userLocation.latitude.toFixed(4)}, {userLocation.longitude.toFixed(4)}
-              </Text>
-            </View>
-          )}
+  const successAnimStyle = useAnimatedStyle(() => ({
+    opacity: successOpacity.value,
+  }));
+
+  if (initialLoading) {
+    return (
+      <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
+        <View style={styles.centered}>
+          <ActivityIndicator size="large" color={colors.primary} />
         </View>
+      </SafeAreaView>
+    );
+  }
 
-        {/* Recenter Button */}
-        <Pressable
-          onPress={() => {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-            requestLocation();
-          }}
-          style={[
-            styles.recenterButton,
-            { backgroundColor: isDark ? '#1F1F1F' : '#FFFFFF', ...Shadows.md },
-          ]}
-        >
-          <Ionicons name="locate" size={22} color={colors.primary} />
-        </Pressable>
-      </View>
-
-      {/* Bottom Sheet */}
-      <GestureDetector gesture={panGesture}>
-        <Animated.View
-          style={[
-            styles.bottomSheet,
-            {
-              backgroundColor: colors.background,
-              ...Shadows.lg,
-            },
-            sheetStyle,
-          ]}
-        >
-          {/* Handle */}
-          <View style={styles.sheetHandle}>
-            <View
-              style={[styles.handle, { backgroundColor: isDark ? '#404040' : '#D4D4D4' }]}
-            />
+  return (
+    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
+      {/* Header */}
+      <Animated.View entering={FadeIn.duration(400)} style={styles.header}>
+        <Text style={[styles.logo, { color: colors.text }]}>Park It</Text>
+        {userLocation && (
+          <View style={[styles.locationPill, { backgroundColor: colors.primary + '10' }]}>
+            <Ionicons name="location" size={12} color={colors.primary} />
+            <Text style={[styles.locationText, { color: colors.primary }]}>
+              {userLocation.latitude.toFixed(3)}, {userLocation.longitude.toFixed(3)}
+            </Text>
           </View>
+        )}
+      </Animated.View>
 
-          {/* Header */}
-          <View style={styles.sheetHeader}>
-            <Text style={[styles.sheetTitle, { color: colors.text }]}>Nearby Parking</Text>
-            <View style={styles.spotCount}>
-              <Text style={[styles.spotCountText, { color: colors.primary }]}>
-                {nearbySpots?.length ?? 0} spots
+      <View style={styles.content}>
+        {activeParking ? (
+          /* ── Car is parked ── */
+          <Animated.View entering={FadeInUp.duration(500)} style={styles.parkedContainer}>
+            {/* Status */}
+            <View style={[styles.statusCard, { backgroundColor: isDark ? '#1A2E1A' : '#ECFDF5', borderColor: colors.success + '30' }]}>
+              <View style={[styles.statusDot, { backgroundColor: colors.success }]} />
+              <Text style={[styles.statusText, { color: colors.success }]}>Car Parked</Text>
+            </View>
+
+            {/* Timer */}
+            <Text style={[styles.timer, { color: colors.text }]}>{elapsedTime}</Text>
+            <Text style={[styles.timerLabel, { color: colors.textSecondary }]}>Time parked</Text>
+
+            {/* Address */}
+            <View style={[styles.addressCard, { backgroundColor: isDark ? '#1F1F1F' : '#F5F5F5', borderColor: isDark ? '#2E2E2E' : '#E5E5E5' }]}>
+              <Ionicons name="location-outline" size={20} color={colors.textSecondary} />
+              <Text style={[styles.addressText, { color: colors.text }]} numberOfLines={2}>
+                {activeParking.address || `${activeParking.latitude.toFixed(4)}, ${activeParking.longitude.toFixed(4)}`}
               </Text>
             </View>
-          </View>
 
-          {/* Spots List */}
-          {loading ? (
-            <View style={styles.loadingContainer}>
-              <ActivityIndicator size="large" color={colors.primary} />
-              <Text style={[styles.loadingText, { color: colors.textSecondary }]}>
-                Finding parking spots...
+            {/* Distance */}
+            {distance !== null && (
+              <Text style={[styles.distanceText, { color: colors.textSecondary }]}>
+                {formatDistance(distance)} away
               </Text>
-            </View>
-          ) : (
-            <FlatList
-              data={nearbySpots ?? []}
-              keyExtractor={(item) => item.id}
-              renderItem={({ item }) => (
-                <SpotCard
-                  spot={item}
-                  onPress={() => handleSpotPress(item)}
-                  isDark={isDark}
-                  colors={colors}
-                />
-              )}
-              contentContainerStyle={styles.listContent}
-              showsVerticalScrollIndicator={false}
-              refreshControl={
-                <RefreshControl
-                  refreshing={refreshing}
-                  onRefresh={onRefresh}
-                  tintColor={colors.primary}
-                />
-              }
-              ListEmptyComponent={
-                <View style={styles.emptyContainer}>
-                  <Ionicons name="car-outline" size={48} color={colors.textSecondary} />
-                  <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
-                    No parking spots found nearby
-                  </Text>
-                  <Pressable onPress={onRefresh}>
-                    <Text style={[styles.emptyAction, { color: colors.primary }]}>
-                      Tap to refresh
+            )}
+
+            {/* Find My Car Button */}
+            <AnimatedPressable
+              onPress={handleFindMyCar}
+              style={({ pressed }) => [
+                styles.findButton,
+                {
+                  backgroundColor: colors.primary,
+                  transform: [{ scale: pressed ? 0.97 : 1 }],
+                },
+              ]}
+            >
+              <Ionicons name="navigate" size={22} color={isDark ? '#0A0A0A' : '#FFFFFF'} />
+              <Text style={[styles.findButtonText, { color: isDark ? '#0A0A0A' : '#FFFFFF' }]}>
+                Find My Car
+              </Text>
+            </AnimatedPressable>
+
+            {/* Clear Button */}
+            <Pressable onPress={handleClearParking} style={styles.clearButton}>
+              <Text style={[styles.clearButtonText, { color: colors.textSecondary }]}>
+                Mark as Retrieved
+              </Text>
+            </Pressable>
+          </Animated.View>
+        ) : (
+          /* ── No car parked ── */
+          <Animated.View entering={FadeInUp.duration(500)} style={styles.parkContainer}>
+            <Text style={[styles.prompt, { color: colors.textSecondary }]}>
+              Tap to save your parking location
+            </Text>
+
+            {/* Park It Button */}
+            <Animated.View style={buttonAnimStyle}>
+              <AnimatedPressable
+                onPress={handleParkIt}
+                disabled={loading}
+                style={({ pressed }) => [
+                  styles.parkButton,
+                  {
+                    backgroundColor: colors.primary,
+                    transform: [{ scale: pressed ? 0.95 : 1 }],
+                    opacity: loading ? 0.7 : 1,
+                  },
+                ]}
+              >
+                {loading ? (
+                  <ActivityIndicator size="large" color={isDark ? '#0A0A0A' : '#FFFFFF'} />
+                ) : (
+                  <>
+                    <Ionicons name="car" size={48} color={isDark ? '#0A0A0A' : '#FFFFFF'} />
+                    <Text style={[styles.parkButtonText, { color: isDark ? '#0A0A0A' : '#FFFFFF' }]}>
+                      PARK IT
                     </Text>
-                  </Pressable>
-                </View>
-              }
-            />
-          )}
-        </Animated.View>
-      </GestureDetector>
-    </View>
+                  </>
+                )}
+              </AnimatedPressable>
+            </Animated.View>
+
+            {/* Success flash */}
+            <Animated.View style={[styles.successFlash, successAnimStyle]} pointerEvents="none">
+              <Ionicons name="checkmark-circle" size={64} color={colors.success} />
+              <Text style={[styles.successText, { color: colors.success }]}>Parked!</Text>
+            </Animated.View>
+          </Animated.View>
+        )}
+      </View>
+    </SafeAreaView>
   );
-}
-
-function getDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const R = 3959; // Earth radius in miles
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return R * c;
-}
-
-function toRad(deg: number) {
-  return (deg * Math.PI) / 180;
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  mapContainer: {
-    flex: 1,
-    position: 'relative',
-  },
-  mapPlaceholder: {
+  centered: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: Spacing.md,
   },
-  mapPlaceholderText: {
-    fontSize: Typography.footnote.fontSize,
-    fontWeight: '500',
-    textAlign: 'center',
-    paddingHorizontal: Spacing.xl,
-  },
-  locationBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: Colors.light.primary + '15',
-    paddingHorizontal: Spacing.md,
-    paddingVertical: Spacing.xs,
-    borderRadius: BorderRadius.full,
-  },
-  locationBadgeText: {
-    fontSize: 11,
-    color: Colors.light.primary,
-    fontWeight: '600',
-  },
-  recenterButton: {
-    position: 'absolute',
-    top: 60,
-    right: Spacing.lg,
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  bottomSheet: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    height: SCREEN_HEIGHT,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-  },
-  sheetHandle: {
-    alignItems: 'center',
-    paddingVertical: Spacing.sm,
-  },
-  handle: {
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-  },
-  sheetHeader: {
+  header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: Spacing.xl,
-    paddingBottom: Spacing.md,
+    paddingTop: Spacing.md,
+    paddingBottom: Spacing.sm,
   },
-  sheetTitle: {
-    fontSize: Typography.title1.fontSize,
-    fontWeight: '700',
+  logo: {
+    fontSize: Typography.largeTitle.fontSize,
+    fontWeight: '800',
+    letterSpacing: -0.5,
   },
-  spotCount: {
-    backgroundColor: Colors.light.primary + '15',
+  locationPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     paddingHorizontal: Spacing.md,
     paddingVertical: Spacing.xs,
     borderRadius: BorderRadius.full,
   },
-  spotCountText: {
-    fontSize: Typography.footnote.fontSize,
+  locationText: {
+    fontSize: 11,
     fontWeight: '600',
   },
-  listContent: {
-    paddingHorizontal: Spacing.lg,
-    paddingBottom: 200,
-  },
-  spotCard: {
-    flexDirection: 'row',
-    padding: Spacing.md,
-    borderRadius: BorderRadius.lg,
-    borderWidth: 1,
-    marginBottom: Spacing.sm,
-    alignItems: 'center',
-  },
-  spotCardLeft: {
-    marginRight: Spacing.md,
-  },
-  spotTypeIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  spotCardCenter: {
+  content: {
     flex: 1,
-    marginRight: Spacing.sm,
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.xl,
   },
-  spotName: {
+
+  // ── Park state ──
+  parkContainer: {
+    alignItems: 'center',
+    gap: Spacing.xxl,
+  },
+  prompt: {
     fontSize: Typography.body.fontSize,
-    fontWeight: '700',
-  },
-  spotAddress: {
-    fontSize: Typography.caption2.fontSize,
-    marginTop: 2,
-  },
-  spotMeta: {
-    flexDirection: 'row',
-    gap: Spacing.md,
-    marginTop: Spacing.xs,
-  },
-  spotMetaItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-  },
-  spotMetaText: {
-    fontSize: 11,
     fontWeight: '500',
+    textAlign: 'center',
   },
-  spotCardRight: {
-    alignItems: 'flex-end',
-  },
-  spotPrice: {
-    fontSize: Typography.title3.fontSize,
-    fontWeight: '800',
-  },
-  spotPriceLabel: {
-    fontSize: 11,
-    fontWeight: '500',
-    marginTop: -2,
-  },
-  availabilityContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    marginTop: Spacing.xs,
-  },
-  availabilityDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-  },
-  availabilityText: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  loadingContainer: {
+  parkButton: {
+    width: 200,
+    height: 200,
+    borderRadius: 100,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingTop: Spacing.xxl,
-    gap: Spacing.md,
+    gap: Spacing.sm,
+    ...Shadows.xl,
   },
-  loadingText: {
-    fontSize: Typography.footnote.fontSize,
-    fontWeight: '500',
+  parkButtonText: {
+    fontSize: 28,
+    fontWeight: '900',
+    letterSpacing: 2,
   },
-  emptyContainer: {
+  successFlash: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingTop: Spacing.xxl,
     gap: Spacing.sm,
   },
-  emptyText: {
+  successText: {
+    fontSize: Typography.title2.fontSize,
+    fontWeight: '800',
+  },
+
+  // ── Parked state ──
+  parkedContainer: {
+    alignItems: 'center',
+    gap: Spacing.md,
+  },
+  statusCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    paddingHorizontal: Spacing.lg,
+    paddingVertical: Spacing.sm,
+    borderRadius: BorderRadius.full,
+    borderWidth: 1,
+  },
+  statusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  statusText: {
+    fontSize: Typography.footnote.fontSize,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  timer: {
+    fontSize: 56,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+    marginTop: Spacing.lg,
+  },
+  timerLabel: {
+    fontSize: Typography.footnote.fontSize,
+    fontWeight: '500',
+    marginTop: -Spacing.sm,
+  },
+  addressCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    paddingHorizontal: Spacing.lg,
+    paddingVertical: Spacing.md,
+    borderRadius: BorderRadius.lg,
+    borderWidth: 1,
+    marginTop: Spacing.md,
+    width: '100%',
+  },
+  addressText: {
+    flex: 1,
     fontSize: Typography.body.fontSize,
     fontWeight: '500',
   },
-  emptyAction: {
+  distanceText: {
     fontSize: Typography.footnote.fontSize,
     fontWeight: '600',
-    marginTop: Spacing.xs,
+  },
+  findButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.sm,
+    width: '100%',
+    height: 56,
+    borderRadius: BorderRadius.lg,
+    marginTop: Spacing.lg,
+    ...Shadows.md,
+  },
+  findButtonText: {
+    fontSize: Typography.title3.fontSize,
+    fontWeight: '700',
+  },
+  clearButton: {
+    paddingVertical: Spacing.md,
+  },
+  clearButtonText: {
+    fontSize: Typography.footnote.fontSize,
+    fontWeight: '600',
   },
 });
