@@ -124,8 +124,10 @@ export default function HistoryScreen() {
       const { data, error } = await supabase
         .from('parked_cars')
         .select('*')
+        .eq('user_id', session.user.id)
         .eq('is_active', false)
-        .order('parked_at', { ascending: false });
+        .order('parked_at', { ascending: false })
+        .limit(100);
 
       if (!error && data) {
         setParkingHistory(data);

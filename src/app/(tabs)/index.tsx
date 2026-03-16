@@ -93,9 +93,11 @@ export default function ParkScreen() {
   useEffect(() => {
     (async () => {
       try {
+        if (!session?.user?.id) return;
         const { data } = await supabase
           .from('parked_cars')
           .select('*')
+          .eq('user_id', session.user.id)
           .eq('is_active', true)
           .order('parked_at', { ascending: false })
           .limit(1);
@@ -108,7 +110,7 @@ export default function ParkScreen() {
         setInitialLoading(false);
       }
     })();
-  }, [setActiveParking]);
+  }, [session, setActiveParking]);
 
   // Get location
   useEffect(() => {
@@ -181,10 +183,11 @@ export default function ParkScreen() {
         address = `${loc.latitude.toFixed(4)}, ${loc.longitude.toFixed(4)}`;
       }
 
-      // Deactivate previous records
+      // Deactivate previous records for this user
       await supabase
         .from('parked_cars')
         .update({ is_active: false })
+        .eq('user_id', session?.user?.id)
         .eq('is_active', true);
 
       // Insert new parking record

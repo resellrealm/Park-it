@@ -73,6 +73,29 @@ interface ParkingSlice {
   setUserLocation: (coords: Coordinates | null) => void;
 }
 
+// ── Parked car slice ────────────────────────
+
+/** Record shape returned by `parked_cars` table */
+export interface DBParkedCar {
+  id: string;
+  user_id: string;
+  latitude: number;
+  longitude: number;
+  address: string | null;
+  note: string | null;
+  parked_at: string;
+  is_active: boolean;
+  created_at: string;
+}
+
+interface ParkedCarSlice {
+  activeParking: DBParkedCar | null;
+  parkingHistory: DBParkedCar[];
+  setActiveParking: (car: DBParkedCar | null) => void;
+  setParkingHistory: (history: DBParkedCar[]) => void;
+  clearActiveParking: () => void;
+}
+
 // ── UI slice ────────────────────────────────
 
 interface UISlice {
@@ -84,7 +107,7 @@ interface UISlice {
 
 // ── Combined store ──────────────────────────
 
-export type AppStore = AuthSlice & ParkingSlice & UISlice;
+export type AppStore = AuthSlice & ParkingSlice & ParkedCarSlice & UISlice;
 
 const defaultFilters: SearchFilters = {
   radiusMeters: 2000,
@@ -107,6 +130,8 @@ export const useStore = create<AppStore>((set, get) => ({
       isAuthenticated: false,
       activeBooking: null,
       favorites: [],
+      activeParking: null,
+      parkingHistory: [],
     }),
 
   // ── Parking state ───────────────────────
@@ -141,6 +166,14 @@ export const useStore = create<AppStore>((set, get) => ({
   resetSearchFilters: () => set({ searchFilters: defaultFilters }),
   setSelectedSpot: (spot) => set({ selectedSpot: spot }),
   setUserLocation: (coords) => set({ userLocation: coords }),
+
+  // ── Parked car state ────────────────────
+  activeParking: null,
+  parkingHistory: [],
+
+  setActiveParking: (car) => set({ activeParking: car }),
+  setParkingHistory: (history) => set({ parkingHistory: history }),
+  clearActiveParking: () => set({ activeParking: null }),
 
   // ── UI state ────────────────────────────
   theme: 'system',
