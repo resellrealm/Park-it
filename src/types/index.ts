@@ -139,6 +139,27 @@ export interface ParkedCar {
   createdAt: string;
 }
 
+// ── Groups & Sharing ────────────────────────
+
+export type GroupMemberRole = 'owner' | 'admin' | 'member';
+
+export interface ParkingGroup {
+  id: string;
+  name: string;
+  inviteCode: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface GroupMember {
+  id: string;
+  groupId: string;
+  userId: string;
+  role: GroupMemberRole;
+  joinedAt: string;
+}
+
 // ── Search / Filters ────────────────────────
 
 export interface SearchFilters {

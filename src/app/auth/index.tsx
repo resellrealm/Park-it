@@ -61,7 +61,7 @@ export default function WelcomeScreen() {
       <View style={styles.content}>
         {/* Logo Section */}
         <Animated.View style={[styles.logoSection, logoAnimatedStyle]}>
-          <View style={styles.logoIcon}>
+          <View style={[styles.logoIcon, { backgroundColor: colors.primary + '15' }]}>
             <Ionicons name="car-sport" size={64} color={colors.primary} />
           </View>
           <Text style={[styles.logoText, { color: colors.primary }]}>Park-It</Text>
@@ -158,7 +158,6 @@ const styles = StyleSheet.create({
     width: 100,
     height: 100,
     borderRadius: 25,
-    backgroundColor: Colors.light.primary + '15',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: Spacing.md,

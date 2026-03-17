@@ -4,6 +4,7 @@ import Animated, {
   useAnimatedStyle,
   useSharedValue,
   withSpring,
+  runOnJS,
 } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { Ionicons } from '@expo/vector-icons';
@@ -82,8 +83,10 @@ export function ParkingSpotCard({ spot, onPress }: ParkingSpotCardProps) {
       scale.value = withSpring(1, Springs.bouncy);
     })
     .onEnd(() => {
-      haptics.medium();
-      onPress?.(spot);
+      runOnJS(haptics.medium)();
+      if (onPress) {
+        runOnJS(onPress)(spot);
+      }
     });
 
   const distanceText = formatDistance(spot.distance);

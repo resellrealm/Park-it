@@ -5,6 +5,7 @@ import Animated, {
   useSharedValue,
   withSpring,
   FadeInDown,
+  runOnJS,
 } from 'react-native-reanimated';
 import { BlurView } from 'expo-blur';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -51,8 +52,8 @@ export function GlassCard({
     })
     .onEnd(() => {
       if (onPress) {
-        haptics.light();
-        onPress();
+        runOnJS(haptics.light)();
+        runOnJS(onPress)();
       }
     });
 

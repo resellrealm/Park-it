@@ -50,7 +50,7 @@ export default function SignUpScreen() {
   const emailRef = useRef<TextInput>(null);
   const passwordRef = useRef<TextInput>(null);
 
-  const stepProgress = useSharedValue(0);
+  const stepProgress = useSharedValue(50);
 
   const progressStyle = useAnimatedStyle(() => ({
     width: `${stepProgress.value}%` as any,
@@ -150,9 +150,9 @@ export default function SignUpScreen() {
   const renderAccountStep = () => (
     <Animated.View entering={FadeInDown.duration(500)} style={styles.form}>
       {error && (
-        <View style={styles.errorContainer}>
+        <View style={[styles.errorContainer, { backgroundColor: colors.error + '15' }]}>
           <Ionicons name="alert-circle" size={18} color={colors.error} />
-          <Text style={styles.errorText}>{error}</Text>
+          <Text style={[styles.errorText, { color: colors.error }]}>{error}</Text>
         </View>
       )}
 
@@ -162,8 +162,8 @@ export default function SignUpScreen() {
           style={[
             styles.inputContainer,
             {
-              backgroundColor: isDark ? '#1F1F1F' : '#F5F5F5',
-              borderColor: isDark ? '#2E2E2E' : '#E5E5E5',
+              backgroundColor: colors.surfaceSecondary,
+              borderColor: colors.border,
             },
           ]}
         >
@@ -187,8 +187,8 @@ export default function SignUpScreen() {
           style={[
             styles.inputContainer,
             {
-              backgroundColor: isDark ? '#1F1F1F' : '#F5F5F5',
-              borderColor: isDark ? '#2E2E2E' : '#E5E5E5',
+              backgroundColor: colors.surfaceSecondary,
+              borderColor: colors.border,
             },
           ]}
         >
@@ -215,8 +215,8 @@ export default function SignUpScreen() {
           style={[
             styles.inputContainer,
             {
-              backgroundColor: isDark ? '#1F1F1F' : '#F5F5F5',
-              borderColor: isDark ? '#2E2E2E' : '#E5E5E5',
+              backgroundColor: colors.surfaceSecondary,
+              borderColor: colors.border,
             },
           ]}
         >
@@ -280,7 +280,7 @@ export default function SignUpScreen() {
   const renderVehicleStep = () => (
     <Animated.View entering={FadeInDown.duration(500)} style={styles.form}>
       <View style={styles.vehicleHeader}>
-        <View style={styles.vehicleIconCircle}>
+        <View style={[styles.vehicleIconCircle, { backgroundColor: colors.primary + '15' }]}>
           <Ionicons name="car-sport" size={32} color={colors.primary} />
         </View>
         <Text style={[styles.vehicleTitle, { color: colors.text }]}>Add Your Vehicle</Text>
@@ -290,9 +290,9 @@ export default function SignUpScreen() {
       </View>
 
       {error && (
-        <View style={styles.errorContainer}>
+        <View style={[styles.errorContainer, { backgroundColor: colors.error + '15' }]}>
           <Ionicons name="alert-circle" size={18} color={colors.error} />
-          <Text style={styles.errorText}>{error}</Text>
+          <Text style={[styles.errorText, { color: colors.error }]}>{error}</Text>
         </View>
       )}
 
@@ -302,8 +302,8 @@ export default function SignUpScreen() {
           style={[
             styles.inputContainer,
             {
-              backgroundColor: isDark ? '#1F1F1F' : '#F5F5F5',
-              borderColor: isDark ? '#2E2E2E' : '#E5E5E5',
+              backgroundColor: colors.surfaceSecondary,
+              borderColor: colors.border,
             },
           ]}
         >
@@ -370,8 +370,8 @@ export default function SignUpScreen() {
           style={[
             styles.inputContainer,
             {
-              backgroundColor: isDark ? '#1F1F1F' : '#F5F5F5',
-              borderColor: isDark ? '#2E2E2E' : '#E5E5E5',
+              backgroundColor: colors.surfaceSecondary,
+              borderColor: colors.border,
             },
           ]}
         >
@@ -440,7 +440,7 @@ export default function SignUpScreen() {
             </Pressable>
 
             {/* Progress bar */}
-            <View style={[styles.progressBar, { backgroundColor: isDark ? '#2E2E2E' : '#E5E5E5' }]}>
+            <View style={[styles.progressBar, { backgroundColor: colors.border }]}>
               <Animated.View style={[styles.progressFill, { backgroundColor: colors.primary }, progressStyle]} />
             </View>
 
@@ -511,12 +511,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.sm,
-    backgroundColor: Colors.light.error + '15',
     padding: Spacing.md,
     borderRadius: BorderRadius.md,
   },
   errorText: {
-    color: Colors.light.error,
     fontSize: Typography.footnote.fontSize,
     fontWeight: '500',
     flex: 1,
@@ -579,7 +577,6 @@ const styles = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: 32,
-    backgroundColor: Colors.light.primary + '15',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: Spacing.md,

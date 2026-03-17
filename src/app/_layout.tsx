@@ -12,6 +12,7 @@ export default function RootLayout() {
   const colors = Colors[colorScheme];
   const setSession = useStore((s) => s.setSession);
   const setUser = useStore((s) => s.setUser);
+  const setSessionLoading = useStore((s) => s.setSessionLoading);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -19,6 +20,8 @@ export default function RootLayout() {
       setUser(session?.user ?? null);
     }).catch((err) => {
       console.error('Failed to get session:', err);
+    }).finally(() => {
+      setSessionLoading(false);
     });
 
     const {

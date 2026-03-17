@@ -4,6 +4,7 @@ import Animated, {
   useAnimatedStyle,
   useSharedValue,
   withSpring,
+  runOnJS,
 } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useTheme } from '../../hooks/useTheme';
@@ -35,8 +36,8 @@ export function Card({ children, style, onPress }: CardProps) {
     })
     .onEnd(() => {
       if (onPress) {
-        haptics.light();
-        onPress();
+        runOnJS(haptics.light)();
+        runOnJS(onPress)();
       }
     });
 

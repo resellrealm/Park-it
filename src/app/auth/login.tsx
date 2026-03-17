@@ -94,9 +94,9 @@ export default function LoginScreen() {
           {/* Form */}
           <Animated.View entering={FadeInDown.delay(200).duration(500)} style={styles.form}>
             {error && (
-              <View style={styles.errorContainer}>
+              <View style={[styles.errorContainer, { backgroundColor: colors.error + '15' }]}>
                 <Ionicons name="alert-circle" size={18} color={colors.error} />
-                <Text style={styles.errorText}>{error}</Text>
+                <Text style={[styles.errorText, { color: colors.error }]}>{error}</Text>
               </View>
             )}
 
@@ -106,8 +106,8 @@ export default function LoginScreen() {
                 style={[
                   styles.inputContainer,
                   {
-                    backgroundColor: isDark ? '#1F1F1F' : '#F5F5F5',
-                    borderColor: isDark ? '#2E2E2E' : '#E5E5E5',
+                    backgroundColor: colors.surfaceSecondary,
+                    borderColor: colors.border,
                   },
                 ]}
               >
@@ -133,8 +133,8 @@ export default function LoginScreen() {
                 style={[
                   styles.inputContainer,
                   {
-                    backgroundColor: isDark ? '#1F1F1F' : '#F5F5F5',
-                    borderColor: isDark ? '#2E2E2E' : '#E5E5E5',
+                    backgroundColor: colors.surfaceSecondary,
+                    borderColor: colors.border,
                   },
                 ]}
               >
@@ -248,12 +248,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.sm,
-    backgroundColor: Colors.light.error + '15',
     padding: Spacing.md,
     borderRadius: BorderRadius.md,
   },
   errorText: {
-    color: Colors.light.error,
     fontSize: Typography.footnote.fontSize,
     fontWeight: '500',
     flex: 1,

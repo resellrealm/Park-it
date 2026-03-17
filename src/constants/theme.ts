@@ -2,21 +2,20 @@ import { Dimensions } from 'react-native';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 
-// Park-It — Premium minimalist parking app palette
-// Inspired by Apple.com, Uber — black & off-white
+// Park-It — Black & white, Uber-like, monochrome premium
 export const Colors = {
   light: {
     primary: '#111827',        // Near-black
     primaryLight: '#374151',
     primaryDark: '#030712',
-    secondary: '#059669',      // Muted green for available
-    secondaryLight: '#6EE7B7',
-    accent: '#EA580C',         // Muted orange for urgency/timers
-    accentLight: '#FB923C',
-    background: '#FAFAFA',
+    secondary: '#F9FAFB',      // Clean white secondary
+    secondaryLight: '#F3F4F6',
+    accent: '#9CA3AF',         // Warm grey accent (monochrome)
+    accentLight: '#D1D5DB',
+    background: '#F9FAFB',     // Clean off-white
     surface: '#FFFFFF',
     surfaceSecondary: '#F3F4F6',
-    text: '#0A0A0A',
+    text: '#111827',
     textSecondary: '#6B7280',
     textTertiary: '#9CA3AF',
     border: '#E5E7EB',
@@ -27,7 +26,7 @@ export const Colors = {
     warningLight: '#FFFBEB',
     success: '#059669',
     successLight: '#ECFDF5',
-    available: '#059669',      // Parking-specific
+    available: '#059669',      // Parking-specific (sparingly used)
     occupied: '#DC2626',
     limited: '#D97706',
     overlay: 'rgba(0, 0, 0, 0.4)',
@@ -41,10 +40,10 @@ export const Colors = {
     primary: '#F9FAFB',
     primaryLight: '#E5E7EB',
     primaryDark: '#FFFFFF',
-    secondary: '#6EE7B7',
-    secondaryLight: '#059669',
-    accent: '#FB923C',
-    accentLight: '#EA580C',
+    secondary: '#1F2937',      // Dark secondary
+    secondaryLight: '#374151',
+    accent: '#9CA3AF',         // Warm grey accent (monochrome)
+    accentLight: '#6B7280',
     background: '#0A0A0A',
     surface: '#171717',
     surfaceSecondary: '#262626',
@@ -194,11 +193,36 @@ export const Shadows = {
   },
 } as const;
 
+// Tab accent colors — monochrome only
+export const TabColors = {
+  park: '#111827',       // black
+  history: '#374151',    // dark grey
+  profile: '#6B7280',    // medium grey
+} as const;
+
+// Glass morphism tokens — monochrome
+export const Glass = {
+  light: {
+    background: 'rgba(255, 255, 255, 0.7)',
+    backgroundStrong: 'rgba(255, 255, 255, 0.85)',
+    border: 'rgba(0, 0, 0, 0.06)',
+    borderSubtle: 'rgba(0, 0, 0, 0.03)',
+  },
+  dark: {
+    background: 'rgba(23, 23, 23, 0.6)',
+    backgroundStrong: 'rgba(23, 23, 23, 0.8)',
+    border: 'rgba(255, 255, 255, 0.08)',
+    borderSubtle: 'rgba(255, 255, 255, 0.04)',
+  },
+} as const;
+
 export const Springs = {
   gentle: { damping: 20, stiffness: 150, mass: 1 },
   bouncy: { damping: 12, stiffness: 200, mass: 0.8 },
   snappy: { damping: 15, stiffness: 300, mass: 0.8 },
   quick: { damping: 20, stiffness: 400, mass: 0.8 },
+  button: { damping: 30, stiffness: 500 },
+  toggle: { damping: 30, stiffness: 500 },
 } as const;
 
 export const Layout = {

@@ -10,6 +10,7 @@ import Animated, {
   useAnimatedStyle,
   useSharedValue,
   withSpring,
+  runOnJS,
 } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useTheme } from '../../hooks/useTheme';
@@ -81,7 +82,7 @@ export function Button({
       scale.value = withSpring(1, Springs.bouncy);
     })
     .onEnd(() => {
-      handlePress();
+      runOnJS(handlePress)();
     });
 
   const bgColor = (() => {
