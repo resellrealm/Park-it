@@ -21,7 +21,7 @@ interface AuthSlice {
 // ── Parking slice ───────────────────────────
 
 /** Record shape returned by `parking_locations` table */
-interface DBParkingSpot {
+export interface DBParkingSpot {
   id: string;
   name: string;
   address: string;
