@@ -21,7 +21,6 @@ import Animated, {
 } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
-import { supabase } from '../../lib/supabase';
 import { useStore, type DBParkingGroup, type DBGroupMember } from '../../lib/store';
 import { Colors, Typography, Spacing, BorderRadius, Glass, Springs, TabColors } from '../../constants/theme';
 import { GlassCard } from '../ui/GlassCard';
@@ -34,6 +33,19 @@ interface GroupWithMeta {
   memberCount: number;
 }
 
+function generateId(): string {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
+}
+
+function generateInviteCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  for (let i = 0; i < 8; i++) {
+    code += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return code;
+}
+
 // ── Main Component ───────────────────────────────────
 
 export function GroupsSection() {
@@ -42,75 +54,29 @@ export function GroupsSection() {
   const colors = isDark ? Colors.dark : Colors.light;
   const glass = isDark ? Glass.dark : Glass.light;
 
-  const session = useStore((s) => s.session);
+  const user = useStore((s) => s.user);
   const groups = useStore((s) => s.groups);
   const setGroups = useStore((s) => s.setGroups);
 
   const [groupsWithMeta, setGroupsWithMeta] = useState<GroupWithMeta[]>([]);
-  const [loading, setLoading] = useState(false);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showJoinModal, setShowJoinModal] = useState(false);
   const [showDetailModal, setShowDetailModal] = useState(false);
   const [selectedGroupMeta, setSelectedGroupMeta] = useState<GroupWithMeta | null>(null);
 
-  // ── Fetch groups ─────────────────────────────────
-
-  const fetchGroups = useCallback(async () => {
-    if (!session?.user?.id) return;
-
-    setLoading(true);
-    try {
-      const { data, error } = await supabase
-        .from('group_members')
-        .select('group_id, role, parking_groups(*)')
-        .eq('user_id', session.user.id);
-
-      if (error) {
-        console.error('Error fetching groups:', error.message);
-        setLoading(false);
-        return;
-      }
-
-      if (!data || data.length === 0) {
-        setGroups([]);
-        setGroupsWithMeta([]);
-        setLoading(false);
-        return;
-      }
-
-      const parsedGroups: DBParkingGroup[] = [];
-      const metaList: GroupWithMeta[] = [];
-
-      for (const row of data) {
-        const pg = row.parking_groups as unknown as DBParkingGroup | null;
-        if (!pg) continue;
-        parsedGroups.push(pg);
-
-        // Fetch member count per group
-        const { count } = await supabase
-          .from('group_members')
-          .select('id', { count: 'exact', head: true })
-          .eq('group_id', row.group_id);
-
-        metaList.push({
-          group: pg,
-          role: row.role as DBGroupMember['role'],
-          memberCount: count ?? 1,
-        });
-      }
-
-      setGroups(parsedGroups);
-      setGroupsWithMeta(metaList);
-    } catch (e: any) {
-      console.error('Error fetching groups:', e.message);
-    } finally {
-      setLoading(false);
-    }
-  }, [session?.user?.id, setGroups]);
+  // Build meta from local groups
+  const refreshMeta = useCallback(() => {
+    const metaList: GroupWithMeta[] = groups.map((g) => ({
+      group: g,
+      role: g.created_by === (user?.id ?? '') ? 'owner' : 'member',
+      memberCount: 1, // Local-only, just the user
+    }));
+    setGroupsWithMeta(metaList);
+  }, [groups, user?.id]);
 
   useEffect(() => {
-    fetchGroups();
-  }, [fetchGroups]);
+    refreshMeta();
+  }, [refreshMeta]);
 
   // ── Handlers ─────────────────────────────────────
 
@@ -129,27 +95,12 @@ export function GroupsSection() {
         {
           text: 'Leave',
           style: 'destructive',
-          onPress: async () => {
+          onPress: () => {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-            try {
-              const { error } = await supabase
-                .from('group_members')
-                .delete()
-                .eq('group_id', groupId)
-                .eq('user_id', session!.user.id);
-
-              if (error) {
-                Alert.alert('Error', error.message);
-                return;
-              }
-
-              Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-              setShowDetailModal(false);
-              setSelectedGroupMeta(null);
-              fetchGroups();
-            } catch (e: any) {
-              Alert.alert('Error', e.message);
-            }
+            setGroups(groups.filter((g) => g.id !== groupId));
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            setShowDetailModal(false);
+            setSelectedGroupMeta(null);
           },
         },
       ]
@@ -162,9 +113,22 @@ export function GroupsSection() {
       await Share.share({
         message: `Join my parking group "${groupName}" on Park-It! Use code: ${code}`,
       });
-    } catch (e: any) {
-      // User cancelled share — no action needed
+    } catch {
+      // User cancelled share
     }
+  };
+
+  const handleCreateGroup = (name: string) => {
+    const newGroup: DBParkingGroup = {
+      id: generateId(),
+      name,
+      invite_code: generateInviteCode(),
+      created_by: user?.id ?? 'local',
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+    setGroups([...groups, newGroup]);
+    return newGroup;
   };
 
   // ── Role badge helper ────────────────────────────
@@ -215,12 +179,7 @@ export function GroupsSection() {
           </View>
         </View>
 
-        {/* Loading state */}
-        {loading && groupsWithMeta.length === 0 ? (
-          <View style={styles.loadingContainer}>
-            <ActivityIndicator size="small" color={colors.textSecondary} />
-          </View>
-        ) : groupsWithMeta.length === 0 ? (
+        {groupsWithMeta.length === 0 ? (
           /* Empty state */
           <View style={[styles.emptyState, { borderColor: glass.border }]}>
             <Ionicons name="people-outline" size={28} color={colors.textTertiary} />
@@ -295,12 +254,14 @@ export function GroupsSection() {
       <CreateGroupModal
         visible={showCreateModal}
         onClose={() => setShowCreateModal(false)}
-        onCreated={fetchGroups}
+        onCreated={handleCreateGroup}
       />
       <JoinGroupModal
         visible={showJoinModal}
         onClose={() => setShowJoinModal(false)}
-        onJoined={fetchGroups}
+        onJoined={(group) => {
+          setGroups([...groups, group]);
+        }}
       />
       {selectedGroupMeta && (
         <GroupDetailModal
@@ -319,7 +280,6 @@ export function GroupsSection() {
               selectedGroupMeta.group.name
             )
           }
-          onRefresh={fetchGroups}
         />
       )}
     </>
@@ -335,18 +295,16 @@ function CreateGroupModal({
 }: {
   visible: boolean;
   onClose: () => void;
-  onCreated: () => void;
+  onCreated: (name: string) => DBParkingGroup;
 }) {
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
   const colors = isDark ? Colors.dark : Colors.light;
   const glass = isDark ? Glass.dark : Glass.light;
-  const session = useStore((s) => s.session);
 
   const [name, setName] = useState('');
-  const [creating, setCreating] = useState(false);
 
-  const handleCreate = async () => {
+  const handleCreate = () => {
     const trimmed = name.trim();
     if (!trimmed) {
       Alert.alert('Error', 'Please enter a group name');
@@ -356,56 +314,32 @@ function CreateGroupModal({
       Alert.alert('Error', 'Group name must be 100 characters or fewer');
       return;
     }
-    if (!session?.user?.id) {
-      Alert.alert('Error', 'You must be signed in to create a group');
-      return;
-    }
 
-    setCreating(true);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
 
-    try {
-      const { data, error } = await supabase
-        .from('parking_groups')
-        .insert({ name: trimmed, created_by: session.user.id })
-        .select()
-        .single();
+    const newGroup = onCreated(trimmed);
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    setName('');
+    onClose();
 
-      if (error) {
-        Alert.alert('Error', error.message);
-        setCreating(false);
-        return;
-      }
-
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      setName('');
-      onClose();
-      onCreated();
-
-      // Offer to share the new invite code
-      if (data?.invite_code) {
-        setTimeout(() => {
-          Alert.alert(
-            'Group Created',
-            `Your invite code is: ${data.invite_code}`,
-            [
-              { text: 'OK', style: 'cancel' },
-              {
-                text: 'Share Code',
-                onPress: () => {
-                  Share.share({
-                    message: `Join my parking group "${trimmed}" on Park-It! Use code: ${data.invite_code}`,
-                  });
-                },
+    if (newGroup.invite_code) {
+      setTimeout(() => {
+        Alert.alert(
+          'Group Created',
+          `Your invite code is: ${newGroup.invite_code}`,
+          [
+            { text: 'OK', style: 'cancel' },
+            {
+              text: 'Share Code',
+              onPress: () => {
+                Share.share({
+                  message: `Join my parking group "${trimmed}" on Park-It! Use code: ${newGroup.invite_code}`,
+                });
               },
-            ]
-          );
-        }, 400);
-      }
-    } catch (e: any) {
-      Alert.alert('Error', e.message);
-    } finally {
-      setCreating(false);
+            },
+          ]
+        );
+      }, 400);
     }
   };
 
@@ -459,20 +393,14 @@ function CreateGroupModal({
 
           <Pressable
             onPress={handleCreate}
-            disabled={creating}
             style={[
               styles.primaryButton,
               {
                 backgroundColor: TabColors.park,
-                opacity: creating ? 0.7 : 1,
               },
             ]}
           >
-            {creating ? (
-              <ActivityIndicator color="#FFFFFF" size="small" />
-            ) : (
-              <Text style={styles.primaryButtonText}>Create Group</Text>
-            )}
+            <Text style={styles.primaryButtonText}>Create Group</Text>
           </Pressable>
         </View>
       </SafeAreaView>
@@ -489,84 +417,39 @@ function JoinGroupModal({
 }: {
   visible: boolean;
   onClose: () => void;
-  onJoined: () => void;
+  onJoined: (group: DBParkingGroup) => void;
 }) {
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
   const colors = isDark ? Colors.dark : Colors.light;
   const glass = isDark ? Glass.dark : Glass.light;
-  const session = useStore((s) => s.session);
 
   const [code, setCode] = useState('');
-  const [joining, setJoining] = useState(false);
 
-  const handleJoin = async () => {
+  const handleJoin = () => {
     const trimmed = code.trim().toUpperCase();
     if (!trimmed) {
       Alert.alert('Error', 'Please enter an invite code');
       return;
     }
-    if (!session?.user?.id) {
-      Alert.alert('Error', 'You must be signed in to join a group');
-      return;
-    }
 
-    setJoining(true);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
 
-    try {
-      // Look up the group by invite code
-      const { data: groupData, error: lookupError } = await supabase
-        .from('parking_groups')
-        .select('id, name')
-        .eq('invite_code', trimmed)
-        .single();
+    // In local-only mode, we create a placeholder group with this invite code
+    const placeholderGroup: DBParkingGroup = {
+      id: generateId(),
+      name: `Group (${trimmed})`,
+      invite_code: trimmed,
+      created_by: 'unknown',
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
 
-      if (lookupError || !groupData) {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-        Alert.alert('Not Found', 'No group found with that invite code. Please check and try again.');
-        setJoining(false);
-        return;
-      }
-
-      // Check if already a member
-      const { data: existingMember } = await supabase
-        .from('group_members')
-        .select('id')
-        .eq('group_id', groupData.id)
-        .eq('user_id', session.user.id)
-        .single();
-
-      if (existingMember) {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-        Alert.alert('Already Joined', `You are already a member of "${groupData.name}".`);
-        setJoining(false);
-        return;
-      }
-
-      // Join the group
-      const { error: joinError } = await supabase.from('group_members').insert({
-        group_id: groupData.id,
-        user_id: session.user.id,
-        role: 'member',
-      });
-
-      if (joinError) {
-        Alert.alert('Error', joinError.message);
-        setJoining(false);
-        return;
-      }
-
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      Alert.alert('Joined', `You have joined "${groupData.name}"!`);
-      setCode('');
-      onClose();
-      onJoined();
-    } catch (e: any) {
-      Alert.alert('Error', e.message);
-    } finally {
-      setJoining(false);
-    }
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    Alert.alert('Joined', `You have joined a group with code "${trimmed}"!`);
+    setCode('');
+    onClose();
+    onJoined(placeholderGroup);
   };
 
   return (
@@ -620,20 +503,14 @@ function JoinGroupModal({
 
           <Pressable
             onPress={handleJoin}
-            disabled={joining}
             style={[
               styles.primaryButton,
               {
                 backgroundColor: TabColors.park,
-                opacity: joining ? 0.7 : 1,
               },
             ]}
           >
-            {joining ? (
-              <ActivityIndicator color="#FFFFFF" size="small" />
-            ) : (
-              <Text style={styles.primaryButtonText}>Join Group</Text>
-            )}
+            <Text style={styles.primaryButtonText}>Join Group</Text>
           </Pressable>
         </View>
       </SafeAreaView>
@@ -649,23 +526,19 @@ function GroupDetailModal({
   groupMeta,
   onLeave,
   onShare,
-  onRefresh,
 }: {
   visible: boolean;
   onClose: () => void;
   groupMeta: GroupWithMeta;
   onLeave: () => void;
   onShare: () => void;
-  onRefresh: () => void;
 }) {
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
   const colors = isDark ? Colors.dark : Colors.light;
   const glass = isDark ? Glass.dark : Glass.light;
 
-  const [members, setMembers] = useState<DBGroupMember[]>([]);
-  const [loadingMembers, setLoadingMembers] = useState(false);
-
+  const user = useStore((s) => s.user);
   const { group, role } = groupMeta;
 
   // Animated leave button
@@ -673,32 +546,6 @@ function GroupDetailModal({
   const leaveAnimStyle = useAnimatedStyle(() => ({
     transform: [{ scale: leaveScale.value }],
   }));
-
-  // Fetch members when modal opens
-  useEffect(() => {
-    if (!visible) return;
-
-    const fetchMembers = async () => {
-      setLoadingMembers(true);
-      try {
-        const { data, error } = await supabase
-          .from('group_members')
-          .select('*')
-          .eq('group_id', group.id)
-          .order('joined_at', { ascending: true });
-
-        if (!error && data) {
-          setMembers(data as DBGroupMember[]);
-        }
-      } catch (e: any) {
-        console.error('Error fetching members:', e.message);
-      } finally {
-        setLoadingMembers(false);
-      }
-    };
-
-    fetchMembers();
-  }, [visible, group.id]);
 
   const memberRoleColor = (r: DBGroupMember['role']) => {
     switch (r) {
@@ -727,6 +574,18 @@ function GroupDetailModal({
     day: 'numeric',
     year: 'numeric',
   });
+
+  // In local mode, we just show the current user as the only member
+  const localMember: DBGroupMember = {
+    id: 'local-member',
+    group_id: group.id,
+    user_id: user?.id ?? 'local',
+    role,
+    joined_at: group.created_at,
+    user_email: user?.email,
+    user_name: user?.user_metadata?.full_name,
+  };
+  const members = [localMember];
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet">
@@ -838,73 +697,61 @@ function GroupDetailModal({
                 },
               ]}
             >
-              {loadingMembers ? (
-                <View style={styles.membersLoading}>
-                  <ActivityIndicator size="small" color={colors.textSecondary} />
-                </View>
-              ) : members.length === 0 ? (
-                <View style={styles.membersLoading}>
-                  <Text style={[styles.emptyStateText, { color: colors.textSecondary }]}>
-                    No members found
-                  </Text>
-                </View>
-              ) : (
-                members.map((member, idx) => (
+              {members.map((member, idx) => (
+                <View
+                  key={member.id}
+                  style={[
+                    styles.memberRow,
+                    idx < members.length - 1 && {
+                      borderBottomWidth: StyleSheet.hairlineWidth,
+                      borderBottomColor: glass.border,
+                    },
+                  ]}
+                >
                   <View
-                    key={member.id}
                     style={[
-                      styles.memberRow,
-                      idx < members.length - 1 && {
-                        borderBottomWidth: StyleSheet.hairlineWidth,
-                        borderBottomColor: glass.border,
-                      },
+                      styles.memberAvatar,
+                      { backgroundColor: memberRoleColor(member.role) + '15' },
                     ]}
                   >
-                    <View
-                      style={[
-                        styles.memberAvatar,
-                        { backgroundColor: memberRoleColor(member.role) + '15' },
-                      ]}
-                    >
-                      <Ionicons
-                        name={memberRoleIcon(member.role)}
-                        size={16}
-                        color={memberRoleColor(member.role)}
-                      />
-                    </View>
-                    <View style={styles.memberInfo}>
-                      <Text
-                        style={[styles.memberName, { color: colors.text }]}
-                        numberOfLines={1}
-                      >
-                        {member.user_name || member.user_email || 'Member'}
-                      </Text>
-                      <Text style={[styles.memberJoined, { color: colors.textTertiary }]}>
-                        Joined{' '}
-                        {new Date(member.joined_at).toLocaleDateString(undefined, {
-                          month: 'short',
-                          day: 'numeric',
-                        })}
-                      </Text>
-                    </View>
-                    <View
-                      style={[
-                        styles.memberRolePill,
-                        { backgroundColor: memberRoleColor(member.role) + '15' },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.memberRoleText,
-                          { color: memberRoleColor(member.role) },
-                        ]}
-                      >
-                        {member.role}
-                      </Text>
-                    </View>
+                    <Ionicons
+                      name={memberRoleIcon(member.role)}
+                      size={16}
+                      color={memberRoleColor(member.role)}
+                    />
                   </View>
-                ))
-              )}
+                  <View style={styles.memberInfo}>
+                    <Text
+                      style={[styles.memberName, { color: colors.text }]}
+                      numberOfLines={1}
+                    >
+                      {member.user_name || member.user_email || 'Member'}
+                    </Text>
+                    <Text style={[styles.memberJoined, { color: colors.textTertiary }]}>
+                      Joined{' '}
+                      {new Date(member.joined_at).toLocaleDateString(undefined, {
+                        month: 'short',
+                        day: 'numeric',
+                      })}
+                    </Text>
+                  </View>
+                  <View
+                    style={[
+                      styles.memberRolePill,
+                      { backgroundColor: memberRoleColor(member.role) + '15' },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.memberRoleText,
+                        { color: memberRoleColor(member.role) },
+                      ]}
+                    >
+                      {member.role}
+                    </Text>
+                  </View>
+                </View>
+              ))}
             </View>
           </Animated.View>
 
@@ -984,12 +831,6 @@ const styles = StyleSheet.create({
   actionButtonText: {
     fontSize: 12,
     fontWeight: '600',
-  },
-
-  // Loading
-  loadingContainer: {
-    paddingVertical: Spacing.xl,
-    alignItems: 'center',
   },
 
   // Empty state
@@ -1188,11 +1029,6 @@ const styles = StyleSheet.create({
     borderRadius: BorderRadius.lg,
     borderWidth: 1,
     overflow: 'hidden',
-  },
-  membersLoading: {
-    paddingVertical: Spacing.xl,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   memberRow: {
     flexDirection: 'row',

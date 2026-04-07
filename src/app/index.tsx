@@ -1,20 +1,10 @@
-import { ActivityIndicator, View } from 'react-native';
 import { Redirect } from 'expo-router';
 import { useStore } from '../lib/store';
 
 export default function RootIndex() {
-  const session = useStore((s) => s.session);
-  const sessionLoading = useStore((s) => s.sessionLoading);
+  const isAuthenticated = useStore((s) => s.isAuthenticated);
 
-  if (sessionLoading) {
-    return (
-      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-        <ActivityIndicator size="large" />
-      </View>
-    );
-  }
-
-  if (session) {
+  if (isAuthenticated) {
     return <Redirect href="/(tabs)" />;
   }
 

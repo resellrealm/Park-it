@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -8,7 +8,6 @@ import {
   FlatList,
   useColorScheme,
   RefreshControl,
-  ActivityIndicator,
   Linking,
   Platform,
   Alert,
@@ -20,7 +19,6 @@ import Animated, {
   useSharedValue,
   useAnimatedStyle,
   withSpring,
-  withTiming,
   runOnJS,
   interpolate,
   Extrapolation,
@@ -28,7 +26,6 @@ import Animated, {
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
-import { supabase } from '../../lib/supabase';
 import { useStore, type DBParkedCar } from '../../lib/store';
 import {
   Colors,
@@ -210,42 +207,15 @@ export default function HistoryScreen() {
 
   const parkingHistory = useStore((s) => s.parkingHistory);
   const setParkingHistory = useStore((s) => s.setParkingHistory);
-  const session = useStore((s) => s.session);
 
-  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-
-  const fetchHistory = useCallback(async () => {
-    if (!session) return;
-    try {
-      const { data, error } = await supabase
-        .from('parked_cars')
-        .select('*')
-        .eq('user_id', session.user.id)
-        .eq('is_active', false)
-        .order('parked_at', { ascending: false })
-        .limit(100);
-
-      if (!error && data) {
-        setParkingHistory(data);
-      }
-    } catch {
-      // Silently handle
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [session, setParkingHistory]);
-
-  useEffect(() => {
-    fetchHistory();
-  }, [fetchHistory]);
 
   const onRefresh = useCallback(() => {
     setRefreshing(true);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    fetchHistory();
-  }, [fetchHistory]);
+    // Data is local, just stop refreshing
+    setTimeout(() => setRefreshing(false), 300);
+  }, []);
 
   const openDirections = useCallback((lat: number, lng: number) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -263,9 +233,8 @@ export default function HistoryScreen() {
         {
           text: 'Delete',
           style: 'destructive',
-          onPress: async () => {
+          onPress: () => {
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-            await supabase.from('parked_cars').delete().eq('id', item.id);
             setParkingHistory(parkingHistory.filter((p) => p.id !== item.id));
           },
         },
@@ -288,42 +257,33 @@ export default function HistoryScreen() {
         )}
       </Animated.View>
 
-      {loading ? (
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={TabColors.park} />
-          <Text style={[styles.loadingText, { color: colors.textSecondary }]}>
-            Loading history...
-          </Text>
-        </View>
-      ) : (
-        <FlatList
-          data={parkingHistory}
-          keyExtractor={(item) => item.id}
-          renderItem={({ item, index }) => (
-            <HistoryCard
-              item={item}
-              index={index}
-              colors={colors}
-              glass={glass}
-              onPress={() => openDirections(item.latitude, item.longitude)}
-              onDelete={() => handleDelete(item)}
-            />
-          )}
-          contentContainerStyle={[
-            styles.listContent,
-            parkingHistory.length === 0 && styles.listContentEmpty,
-          ]}
-          showsVerticalScrollIndicator={false}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={onRefresh}
-              tintColor={TabColors.park}
-            />
-          }
-          ListEmptyComponent={<EmptyState colors={colors} />}
-        />
-      )}
+      <FlatList
+        data={parkingHistory}
+        keyExtractor={(item) => item.id}
+        renderItem={({ item, index }) => (
+          <HistoryCard
+            item={item}
+            index={index}
+            colors={colors}
+            glass={glass}
+            onPress={() => openDirections(item.latitude, item.longitude)}
+            onDelete={() => handleDelete(item)}
+          />
+        )}
+        contentContainerStyle={[
+          styles.listContent,
+          parkingHistory.length === 0 && styles.listContentEmpty,
+        ]}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={TabColors.park}
+          />
+        }
+        ListEmptyComponent={<EmptyState colors={colors} />}
+      />
     </SafeAreaView>
   );
 }
@@ -421,18 +381,6 @@ const styles = StyleSheet.create({
   cardDuration: {
     fontSize: Typography.headline.fontSize,
     fontWeight: '700',
-  },
-
-  // Loading
-  loadingContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingTop: 80,
-    gap: Spacing.sm,
-  },
-  loadingText: {
-    fontSize: Typography.footnote.fontSize,
-    fontWeight: '500',
   },
 
   // Empty state

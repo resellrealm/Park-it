@@ -5,7 +5,6 @@ import {
   StyleSheet,
   Pressable,
   useColorScheme,
-  ActivityIndicator,
   Alert,
 } from 'react-native';
 import MapView from 'react-native-maps';
@@ -13,7 +12,6 @@ import * as Haptics from 'expo-haptics';
 import * as Location from 'expo-location';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { supabase } from '../../lib/supabase';
 import { useStore, type DBParkedCar } from '../../lib/store';
 import { Colors, Typography, Spacing, BorderRadius, Shadows } from '../../constants/theme';
 import { MapContainer, MapControls, MapBottomSheet } from '../../components/map';
@@ -28,35 +26,32 @@ export default function FindMyCarScreen() {
 
   const mapRef = useRef<MapView>(null);
 
+  const activeParking = useStore((s) => s.activeParking);
+  const parkingHistory = useStore((s) => s.parkingHistory);
   const clearActiveParking = useStore((s) => s.clearActiveParking);
   const setActiveParking = useStore((s) => s.setActiveParking);
+  const setParkingHistory = useStore((s) => s.setParkingHistory);
   const userLocation = useStore((s) => s.userLocation);
   const setUserLocation = useStore((s) => s.setUserLocation);
 
   const [car, setCar] = useState<DBParkedCar | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // Load the parked car and set it as activeParking for MapContainer
+  // Load the parked car from local store
   useEffect(() => {
-    (async () => {
-      try {
-        const { data } = await supabase
-          .from('parked_cars')
-          .select('*')
-          .eq('id', id)
-          .single();
-        if (data) {
-          const parkedCar = data as DBParkedCar;
-          setCar(parkedCar);
-          setActiveParking(parkedCar);
-        }
-      } catch {
-        // Handle error
-      } finally {
-        setLoading(false);
-      }
-    })();
-  }, [id, setActiveParking]);
+    // Check active parking first, then history
+    if (activeParking && activeParking.id === id) {
+      setCar(activeParking);
+      setLoading(false);
+      return;
+    }
+    const found = parkingHistory.find((p) => p.id === id);
+    if (found) {
+      setCar(found);
+      setActiveParking(found);
+    }
+    setLoading(false);
+  }, [id, activeParking, parkingHistory, setActiveParking]);
 
   // Get and watch user location
   useEffect(() => {
@@ -89,17 +84,19 @@ export default function FindMyCarScreen() {
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Clear',
-        onPress: async () => {
+        onPress: () => {
           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
           if (car) {
-            await supabase.from('parked_cars').update({ is_active: false }).eq('id', car.id);
+            // Move to history as inactive
+            const deactivated = { ...car, is_active: false };
+            setParkingHistory([deactivated, ...parkingHistory.filter((p) => p.id !== car.id)]);
           }
           clearActiveParking();
           router.back();
         },
       },
     ]);
-  }, [car, clearActiveParking, router]);
+  }, [car, clearActiveParking, parkingHistory, setParkingHistory, router]);
 
   const handleCenterUser = useCallback(() => {
     if (userLocation && mapRef.current) {
@@ -130,7 +127,7 @@ export default function FindMyCarScreen() {
     return (
       <View style={[styles.container, { backgroundColor: colors.background }]}>
         <View style={styles.centered}>
-          <ActivityIndicator size="large" color={colors.primary} />
+          <Ionicons name="hourglass-outline" size={48} color={colors.textTertiary} />
         </View>
       </View>
     );

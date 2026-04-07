@@ -1,26 +1,35 @@
 import { create } from 'zustand';
-import type { User, Session } from '@supabase/supabase-js';
+import { createMMKV, type MMKV } from 'react-native-mmkv';
 import type {
   Coordinates,
   SearchFilters,
 } from '../types';
 
+// ── MMKV instance ──────────────────────────
+export const storage: MMKV = createMMKV({ id: 'park-it-storage' });
+
+// ── Local user type (replaces Supabase User) ─
+export interface LocalUser {
+  id: string;
+  email: string;
+  created_at: string;
+  user_metadata?: { full_name?: string };
+}
+
 // ── Auth slice ──────────────────────────────
 
 interface AuthSlice {
-  user: User | null;
-  session: Session | null;
-  sessionLoading: boolean;
+  user: LocalUser | null;
   isAuthenticated: boolean;
-  setUser: (user: User | null) => void;
-  setSession: (session: Session | null) => void;
+  sessionLoading: boolean;
+  setUser: (user: LocalUser | null) => void;
   setSessionLoading: (loading: boolean) => void;
   logout: () => void;
 }
 
 // ── Parking slice ───────────────────────────
 
-/** Record shape returned by `parking_locations` table */
+/** Record shape for parking locations */
 export interface DBParkingSpot {
   id: string;
   name: string;
@@ -39,7 +48,7 @@ export interface DBParkingSpot {
   distance?: number;
 }
 
-/** Record shape returned by `bookings` table (with joined parking_location) */
+/** Record shape for bookings */
 interface DBBooking {
   id: string;
   user_id: string;
@@ -77,7 +86,7 @@ interface ParkingSlice {
 
 // ── Parked car slice ────────────────────────
 
-/** Record shape returned by `parked_cars` table */
+/** Record shape for parked cars */
 export interface DBParkedCar {
   id: string;
   user_id: string;
@@ -165,6 +174,23 @@ interface FavoriteLocationsSlice {
   removeFavoriteLocation: (id: string) => void;
 }
 
+// ── Vehicle slice ───────────────────────────
+
+export interface LocalVehicle {
+  id: string;
+  plate_number: string;
+  make: string;
+  model: string;
+  color: string;
+}
+
+interface VehicleSlice {
+  vehicles: LocalVehicle[];
+  setVehicles: (vehicles: LocalVehicle[]) => void;
+  addVehicle: (vehicle: LocalVehicle) => void;
+  removeVehicle: (id: string) => void;
+}
+
 // ── UI slice ────────────────────────────────
 
 interface UISlice {
@@ -176,7 +202,13 @@ interface UISlice {
 
 // ── Combined store ──────────────────────────
 
-export type AppStore = AuthSlice & ParkingSlice & ParkedCarSlice & GroupsSlice & FavoriteLocationsSlice & UISlice;
+export type AppStore = AuthSlice &
+  ParkingSlice &
+  ParkedCarSlice &
+  GroupsSlice &
+  FavoriteLocationsSlice &
+  VehicleSlice &
+  UISlice;
 
 const defaultFilters: SearchFilters = {
   radiusMeters: 2000,
@@ -184,20 +216,50 @@ const defaultFilters: SearchFilters = {
   sortBy: 'distance',
 };
 
-export const useStore = create<AppStore>((set, get) => ({
-  // ── Auth state ──────────────────────────
-  user: null,
-  session: null,
-  sessionLoading: true,
-  isAuthenticated: false,
+// ── MMKV helpers ────────────────────────────
 
-  setUser: (user) => set({ user, isAuthenticated: user !== null }),
-  setSession: (session) => set({ session }),
+function loadJSON<T>(key: string, fallback: T): T {
+  const raw = storage.getString(key);
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function saveJSON(key: string, value: unknown): void {
+  storage.set(key, JSON.stringify(value));
+}
+
+// Hydrate persisted state
+const persistedUser = loadJSON<LocalUser | null>('user', null);
+const persistedActiveParking = loadJSON<DBParkedCar | null>('activeParking', null);
+const persistedParkingHistory = loadJSON<DBParkedCar[]>('parkingHistory', []);
+const persistedVehicles = loadJSON<LocalVehicle[]>('vehicles', []);
+const persistedGroups = loadJSON<DBParkingGroup[]>('groups', []);
+const persistedFavoriteLocations = loadJSON<DBFavoriteLocation[]>('favoriteLocations', []);
+
+export const useStore = create<AppStore>((set, _get) => ({
+  // ── Auth state ──────────────────────────
+  user: persistedUser,
+  isAuthenticated: persistedUser !== null,
+  sessionLoading: false, // no async session check needed
+
+  setUser: (user) => {
+    saveJSON('user', user);
+    set({ user, isAuthenticated: user !== null });
+  },
   setSessionLoading: (loading) => set({ sessionLoading: loading }),
-  logout: () =>
+  logout: () => {
+    storage.remove('user');
+    storage.remove('activeParking');
+    storage.remove('parkingHistory');
+    storage.remove('vehicles');
+    storage.remove('groups');
+    storage.remove('favoriteLocations');
     set({
       user: null,
-      session: null,
       isAuthenticated: false,
       activeBooking: null,
       favorites: [],
@@ -208,7 +270,9 @@ export const useStore = create<AppStore>((set, get) => ({
       groupMembers: [],
       groupMemberParkings: [],
       favoriteLocations: [],
-    }),
+      vehicles: [],
+    });
+  },
 
   // ── Parking state ───────────────────────
   nearbySpots: [],
@@ -244,34 +308,75 @@ export const useStore = create<AppStore>((set, get) => ({
   setUserLocation: (coords) => set({ userLocation: coords }),
 
   // ── Parked car state ────────────────────
-  activeParking: null,
-  parkingHistory: [],
+  activeParking: persistedActiveParking,
+  parkingHistory: persistedParkingHistory,
 
-  setActiveParking: (car) => set({ activeParking: car }),
-  setParkingHistory: (history) => set({ parkingHistory: history }),
-  clearActiveParking: () => set({ activeParking: null }),
+  setActiveParking: (car) => {
+    saveJSON('activeParking', car);
+    set({ activeParking: car });
+  },
+  setParkingHistory: (history) => {
+    saveJSON('parkingHistory', history);
+    set({ parkingHistory: history });
+  },
+  clearActiveParking: () => {
+    saveJSON('activeParking', null);
+    set({ activeParking: null });
+  },
 
   // ── Groups state ────────────────────────
-  groups: [],
+  groups: persistedGroups,
   selectedGroup: null,
   groupMembers: [],
   groupMemberParkings: [],
 
-  setGroups: (groups) => set({ groups }),
+  setGroups: (groups) => {
+    saveJSON('groups', groups);
+    set({ groups });
+  },
   setSelectedGroup: (group) => set({ selectedGroup: group }),
   setGroupMembers: (members) => set({ groupMembers: members }),
   setGroupMemberParkings: (parkings) => set({ groupMemberParkings: parkings }),
 
   // ── Favorite locations state ────────────
-  favoriteLocations: [],
+  favoriteLocations: persistedFavoriteLocations,
 
-  setFavoriteLocations: (locations) => set({ favoriteLocations: locations }),
+  setFavoriteLocations: (locations) => {
+    saveJSON('favoriteLocations', locations);
+    set({ favoriteLocations: locations });
+  },
   addFavoriteLocation: (location) =>
-    set((state) => ({ favoriteLocations: [location, ...state.favoriteLocations] })),
+    set((state) => {
+      const updated = [location, ...state.favoriteLocations];
+      saveJSON('favoriteLocations', updated);
+      return { favoriteLocations: updated };
+    }),
   removeFavoriteLocation: (id) =>
-    set((state) => ({
-      favoriteLocations: state.favoriteLocations.filter((l) => l.id !== id),
-    })),
+    set((state) => {
+      const updated = state.favoriteLocations.filter((l) => l.id !== id);
+      saveJSON('favoriteLocations', updated);
+      return { favoriteLocations: updated };
+    }),
+
+  // ── Vehicles state ──────────────────────
+  vehicles: persistedVehicles,
+
+  setVehicles: (vehicles) => {
+    saveJSON('vehicles', vehicles);
+    set({ vehicles });
+  },
+  addVehicle: (vehicle) =>
+    set((state) => {
+      const updated = [vehicle, ...state.vehicles];
+      saveJSON('vehicles', updated);
+      return { vehicles: updated };
+    }),
+  removeVehicle: (id) =>
+    set((state) => {
+      const updated = state.vehicles.filter((v) => v.id !== id);
+      saveJSON('vehicles', updated);
+      return { vehicles: updated };
+    }),
 
   // ── UI state ────────────────────────────
   theme: 'system',

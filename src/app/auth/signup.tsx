@@ -8,7 +8,6 @@ import {
   SafeAreaView,
   KeyboardAvoidingView,
   Platform,
-  ActivityIndicator,
   ScrollView,
   useColorScheme,
 } from 'react-native';
@@ -22,10 +21,14 @@ import Animated, {
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { supabase } from '../../lib/supabase';
+import { useStore } from '../../lib/store';
 import { Colors, Typography, Spacing, BorderRadius } from '../../constants/theme';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
+function generateId(): string {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
+}
 
 export default function SignUpScreen() {
   const router = useRouter();
@@ -33,12 +36,12 @@ export default function SignUpScreen() {
   const isDark = colorScheme === 'dark';
   const colors = isDark ? Colors.dark : Colors.light;
 
+  const setUser = useStore((s) => s.setUser);
+  const addVehicle = useStore((s) => s.addVehicle);
+
   const [step, setStep] = useState<'account' | 'vehicle'>('account');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Vehicle fields
@@ -48,7 +51,6 @@ export default function SignUpScreen() {
   const [vehicleColor, setVehicleColor] = useState('');
 
   const emailRef = useRef<TextInput>(null);
-  const passwordRef = useRef<TextInput>(null);
 
   const stepProgress = useSharedValue(50);
 
@@ -56,51 +58,29 @@ export default function SignUpScreen() {
     width: `${stepProgress.value}%` as any,
   }));
 
-  const handleSignUp = async () => {
-    if (!name.trim() || !email.trim() || !password.trim()) {
-      setError('Please fill in all fields');
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-      return;
-    }
-
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters');
+  const handleSignUp = () => {
+    if (!name.trim()) {
+      setError('Please enter your name');
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
       return;
     }
 
     setError(null);
-    setLoading(true);
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
-    try {
-      const { error: signUpError } = await supabase.auth.signUp({
-        email: email.trim(),
-        password,
-        options: {
-          data: {
-            full_name: name.trim(),
-          },
-        },
-      });
+    // Create local user
+    setUser({
+      id: generateId(),
+      email: email.trim() || 'local@park-it.app',
+      created_at: new Date().toISOString(),
+      user_metadata: { full_name: name.trim() },
+    });
 
-      if (signUpError) {
-        setError(signUpError.message);
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-      } else {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        setStep('vehicle');
-        stepProgress.value = withSpring(100, { damping: 15, stiffness: 100 });
-      }
-    } catch (e: any) {
-      setError(e.message ?? 'An unexpected error occurred');
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-    } finally {
-      setLoading(false);
-    }
+    setStep('vehicle');
+    stepProgress.value = withSpring(100, { damping: 15, stiffness: 100 });
   };
 
-  const handleAddVehicle = async () => {
+  const handleAddVehicle = () => {
     if (!plate.trim()) {
       setError('Please enter at least a license plate');
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
@@ -108,38 +88,18 @@ export default function SignUpScreen() {
     }
 
     setError(null);
-    setLoading(true);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
 
-    try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
+    addVehicle({
+      id: generateId(),
+      plate_number: plate.trim().toUpperCase(),
+      make: make.trim(),
+      model: model.trim(),
+      color: vehicleColor.trim(),
+    });
 
-      if (session?.user) {
-        const { error: vehicleError } = await supabase.from('vehicles').insert({
-          user_id: session.user.id,
-          plate_number: plate.trim().toUpperCase(),
-          make: make.trim(),
-          model: model.trim(),
-          color: vehicleColor.trim(),
-        });
-
-        if (vehicleError) {
-          setError(vehicleError.message);
-          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-          return;
-        }
-      }
-
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      router.replace('/(tabs)');
-    } catch (e: any) {
-      setError(e.message ?? 'An unexpected error occurred');
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-    } finally {
-      setLoading(false);
-    }
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    router.replace('/(tabs)');
   };
 
   const handleSkipVehicle = () => {
@@ -157,7 +117,7 @@ export default function SignUpScreen() {
       )}
 
       <View>
-        <Text style={[styles.label, { color: colors.textSecondary }]}>Full Name</Text>
+        <Text style={[styles.label, { color: colors.textSecondary }]}>Full Name *</Text>
         <View
           style={[
             styles.inputContainer,
@@ -182,7 +142,7 @@ export default function SignUpScreen() {
       </View>
 
       <View>
-        <Text style={[styles.label, { color: colors.textSecondary }]}>Email</Text>
+        <Text style={[styles.label, { color: colors.textSecondary }]}>Email (optional)</Text>
         <View
           style={[
             styles.inputContainer,
@@ -203,67 +163,29 @@ export default function SignUpScreen() {
             keyboardType="email-address"
             autoCapitalize="none"
             autoCorrect={false}
-            returnKeyType="next"
-            onSubmitEditing={() => passwordRef.current?.focus()}
-          />
-        </View>
-      </View>
-
-      <View>
-        <Text style={[styles.label, { color: colors.textSecondary }]}>Password</Text>
-        <View
-          style={[
-            styles.inputContainer,
-            {
-              backgroundColor: colors.surfaceSecondary,
-              borderColor: colors.border,
-            },
-          ]}
-        >
-          <Ionicons name="lock-closed-outline" size={20} color={colors.textSecondary} />
-          <TextInput
-            ref={passwordRef}
-            style={[styles.input, { color: colors.text }]}
-            value={password}
-            onChangeText={setPassword}
-            placeholder="Min 6 characters"
-            placeholderTextColor={colors.textSecondary}
-            secureTextEntry={!showPassword}
             returnKeyType="done"
             onSubmitEditing={handleSignUp}
           />
-          <Pressable onPress={() => setShowPassword(!showPassword)}>
-            <Ionicons
-              name={showPassword ? 'eye-off-outline' : 'eye-outline'}
-              size={20}
-              color={colors.textSecondary}
-            />
-          </Pressable>
         </View>
       </View>
 
       <AnimatedPressable
         onPress={handleSignUp}
-        disabled={loading}
         style={({ pressed }) => [
           styles.primaryButton,
           {
             backgroundColor: colors.primary,
-            opacity: loading ? 0.7 : pressed ? 0.9 : 1,
+            opacity: pressed ? 0.9 : 1,
             transform: [{ scale: pressed ? 0.97 : 1 }],
           },
         ]}
       >
-        {loading ? (
-          <ActivityIndicator color="#FFFFFF" size="small" />
-        ) : (
-          <Text style={styles.primaryButtonText}>Create Account</Text>
-        )}
+        <Text style={styles.primaryButtonText}>Create Profile</Text>
       </AnimatedPressable>
 
       <View style={styles.loginRow}>
         <Text style={[styles.loginText, { color: colors.textSecondary }]}>
-          Already have an account?{' '}
+          Already have a profile?{' '}
         </Text>
         <Pressable
           onPress={() => {
@@ -389,21 +311,16 @@ export default function SignUpScreen() {
 
       <AnimatedPressable
         onPress={handleAddVehicle}
-        disabled={loading}
         style={({ pressed }) => [
           styles.primaryButton,
           {
             backgroundColor: colors.primary,
-            opacity: loading ? 0.7 : pressed ? 0.9 : 1,
+            opacity: pressed ? 0.9 : 1,
             transform: [{ scale: pressed ? 0.97 : 1 }],
           },
         ]}
       >
-        {loading ? (
-          <ActivityIndicator color="#FFFFFF" size="small" />
-        ) : (
-          <Text style={styles.primaryButtonText}>Save Vehicle</Text>
-        )}
+        <Text style={styles.primaryButtonText}>Save Vehicle</Text>
       </AnimatedPressable>
 
       <Pressable onPress={handleSkipVehicle} style={styles.skipButton}>
@@ -445,11 +362,11 @@ export default function SignUpScreen() {
             </View>
 
             <Text style={[styles.title, { color: colors.text }]}>
-              {step === 'account' ? 'Create Account' : 'Almost Done!'}
+              {step === 'account' ? 'Create Profile' : 'Almost Done!'}
             </Text>
             <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
               {step === 'account'
-                ? 'Join Park-It and never circle the block again'
+                ? 'Set up your Park-It profile'
                 : 'Add your vehicle details'}
             </Text>
           </Animated.View>

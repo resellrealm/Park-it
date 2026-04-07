@@ -8,18 +8,20 @@ import {
   SafeAreaView,
   KeyboardAvoidingView,
   Platform,
-  ActivityIndicator,
-  Alert,
   useColorScheme,
 } from 'react-native';
 import Animated, { FadeInDown, FadeInUp } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { supabase } from '../../lib/supabase';
+import { useStore } from '../../lib/store';
 import { Colors, Typography, Spacing, BorderRadius } from '../../constants/theme';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
+function generateId(): string {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
+}
 
 export default function LoginScreen() {
   const router = useRouter();
@@ -27,44 +29,32 @@ export default function LoginScreen() {
   const isDark = colorScheme === 'dark';
   const colors = isDark ? Colors.dark : Colors.light;
 
+  const setUser = useStore((s) => s.setUser);
+
+  const [name, setName] = useState('');
   const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const passwordRef = useRef<TextInput>(null);
+  const emailRef = useRef<TextInput>(null);
 
-  const handleLogin = async () => {
-    if (!email.trim() || !password.trim()) {
-      setError('Please fill in all fields');
+  const handleLogin = () => {
+    if (!name.trim()) {
+      setError('Please enter your name');
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
       return;
     }
 
     setError(null);
-    setLoading(true);
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
-    try {
-      const { error: signInError } = await supabase.auth.signInWithPassword({
-        email: email.trim(),
-        password,
-      });
+    setUser({
+      id: generateId(),
+      email: email.trim() || 'local@park-it.app',
+      created_at: new Date().toISOString(),
+      user_metadata: { full_name: name.trim() },
+    });
 
-      if (signInError) {
-        setError(signInError.message);
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-      } else {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        router.replace('/(tabs)');
-      }
-    } catch (e: any) {
-      setError(e.message ?? 'An unexpected error occurred');
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-    } finally {
-      setLoading(false);
-    }
+    router.replace('/(tabs)');
   };
 
   return (
@@ -87,7 +77,7 @@ export default function LoginScreen() {
             </Pressable>
             <Text style={[styles.title, { color: colors.text }]}>Welcome Back</Text>
             <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-              Sign in to your Park-It account
+              Enter your name to continue
             </Text>
           </Animated.View>
 
@@ -101,7 +91,32 @@ export default function LoginScreen() {
             )}
 
             <View>
-              <Text style={[styles.label, { color: colors.textSecondary }]}>Email</Text>
+              <Text style={[styles.label, { color: colors.textSecondary }]}>Name</Text>
+              <View
+                style={[
+                  styles.inputContainer,
+                  {
+                    backgroundColor: colors.surfaceSecondary,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                <Ionicons name="person-outline" size={20} color={colors.textSecondary} />
+                <TextInput
+                  style={[styles.input, { color: colors.text }]}
+                  value={name}
+                  onChangeText={setName}
+                  placeholder="Your name"
+                  placeholderTextColor={colors.textSecondary}
+                  autoCapitalize="words"
+                  returnKeyType="next"
+                  onSubmitEditing={() => emailRef.current?.focus()}
+                />
+              </View>
+            </View>
+
+            <View>
+              <Text style={[styles.label, { color: colors.textSecondary }]}>Email (optional)</Text>
               <View
                 style={[
                   styles.inputContainer,
@@ -113,6 +128,7 @@ export default function LoginScreen() {
               >
                 <Ionicons name="mail-outline" size={20} color={colors.textSecondary} />
                 <TextInput
+                  ref={emailRef}
                   style={[styles.input, { color: colors.text }]}
                   value={email}
                   onChangeText={setEmail}
@@ -121,76 +137,32 @@ export default function LoginScreen() {
                   keyboardType="email-address"
                   autoCapitalize="none"
                   autoCorrect={false}
-                  returnKeyType="next"
-                  onSubmitEditing={() => passwordRef.current?.focus()}
-                />
-              </View>
-            </View>
-
-            <View>
-              <Text style={[styles.label, { color: colors.textSecondary }]}>Password</Text>
-              <View
-                style={[
-                  styles.inputContainer,
-                  {
-                    backgroundColor: colors.surfaceSecondary,
-                    borderColor: colors.border,
-                  },
-                ]}
-              >
-                <Ionicons name="lock-closed-outline" size={20} color={colors.textSecondary} />
-                <TextInput
-                  ref={passwordRef}
-                  style={[styles.input, { color: colors.text }]}
-                  value={password}
-                  onChangeText={setPassword}
-                  placeholder="Enter your password"
-                  placeholderTextColor={colors.textSecondary}
-                  secureTextEntry={!showPassword}
                   returnKeyType="done"
                   onSubmitEditing={handleLogin}
                 />
-                <Pressable onPress={() => setShowPassword(!showPassword)}>
-                  <Ionicons
-                    name={showPassword ? 'eye-off-outline' : 'eye-outline'}
-                    size={20}
-                    color={colors.textSecondary}
-                  />
-                </Pressable>
               </View>
             </View>
-
-            <Pressable style={styles.forgotPassword}>
-              <Text style={[styles.forgotPasswordText, { color: colors.primary }]}>
-                Forgot Password?
-              </Text>
-            </Pressable>
           </Animated.View>
 
           {/* Sign In Button */}
           <Animated.View entering={FadeInDown.delay(400).duration(500)} style={styles.buttonSection}>
             <AnimatedPressable
               onPress={handleLogin}
-              disabled={loading}
               style={({ pressed }) => [
                 styles.signInButton,
                 {
                   backgroundColor: colors.primary,
-                  opacity: loading ? 0.7 : pressed ? 0.9 : 1,
+                  opacity: pressed ? 0.9 : 1,
                   transform: [{ scale: pressed ? 0.97 : 1 }],
                 },
               ]}
             >
-              {loading ? (
-                <ActivityIndicator color="#FFFFFF" size="small" />
-              ) : (
-                <Text style={styles.signInButtonText}>Sign In</Text>
-              )}
+              <Text style={styles.signInButtonText}>Continue</Text>
             </AnimatedPressable>
 
             <View style={styles.signupRow}>
               <Text style={[styles.signupText, { color: colors.textSecondary }]}>
-                Don't have an account?{' '}
+                Don't have a profile?{' '}
               </Text>
               <Pressable
                 onPress={() => {
@@ -198,7 +170,7 @@ export default function LoginScreen() {
                   router.replace('/auth/signup');
                 }}
               >
-                <Text style={[styles.signupLink, { color: colors.primary }]}>Sign Up</Text>
+                <Text style={[styles.signupLink, { color: colors.primary }]}>Create One</Text>
               </Pressable>
             </View>
           </Animated.View>
@@ -275,13 +247,6 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: Typography.body.fontSize,
     height: '100%',
-  },
-  forgotPassword: {
-    alignSelf: 'flex-end',
-  },
-  forgotPasswordText: {
-    fontSize: Typography.footnote.fontSize,
-    fontWeight: '600',
   },
   buttonSection: {
     gap: Spacing.lg,

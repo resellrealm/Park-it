@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -15,7 +15,6 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import Animated, {
-  FadeIn,
   FadeInDown,
   FadeInUp,
   useSharedValue,
@@ -26,20 +25,11 @@ import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { supabase } from '../../lib/supabase';
 import { useStore } from '../../lib/store';
-import { Colors, Typography, Spacing, BorderRadius, Glass, Springs, TabColors, Shadows } from '../../constants/theme';
+import { Colors, Typography, Spacing, BorderRadius, Glass, Springs, TabColors } from '../../constants/theme';
 import { GlassCard } from '../../components/ui/GlassCard';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
-
-type Vehicle = {
-  id: string;
-  plate_number: string;
-  make: string;
-  model: string;
-  color: string;
-};
 
 const COLOR_MAP: Record<string, string> = {
   black: '#111827',
@@ -69,6 +59,10 @@ function getColorHex(colorName: string): string | null {
   return COLOR_MAP[lower] || null;
 }
 
+function generateId(): string {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
+}
+
 export default function ProfileScreen() {
   const router = useRouter();
   const colorScheme = useColorScheme();
@@ -76,21 +70,22 @@ export default function ProfileScreen() {
   const colors = isDark ? Colors.dark : Colors.light;
   const glass = isDark ? Glass.dark : Glass.light;
 
-  const session = useStore((s) => s.session);
   const user = useStore((s) => s.user);
   const favorites = useStore((s) => s.favorites);
   const parkingHistory = useStore((s) => s.parkingHistory);
-  const setSession = useStore((s) => s.setSession);
   const setUser = useStore((s) => s.setUser);
+  const logout = useStore((s) => s.logout);
 
-  const [vehicles, setVehicles] = useState<Vehicle[]>([]);
+  const vehicles = useStore((s) => s.vehicles);
+  const addVehicle = useStore((s) => s.addVehicle);
+  const removeVehicle = useStore((s) => s.removeVehicle);
+
   const [refreshing, setRefreshing] = useState(false);
   const [showAddVehicle, setShowAddVehicle] = useState(false);
   const [newPlate, setNewPlate] = useState('');
   const [newMake, setNewMake] = useState('');
   const [newModel, setNewModel] = useState('');
   const [newColor, setNewColor] = useState('');
-  const [addingVehicle, setAddingVehicle] = useState(false);
 
   const themePreference = useStore((s) => s.theme);
   const setTheme = useStore((s) => s.setTheme);
@@ -99,7 +94,7 @@ export default function ProfileScreen() {
   const [locationTracking, setLocationTracking] = useState(true);
   const darkModeOverride = themePreference === 'dark';
 
-  const userName = (user as any)?.user_metadata?.full_name ?? 'User';
+  const userName = user?.user_metadata?.full_name ?? 'User';
   const userEmail = user?.email ?? '';
   const initials = userName
     .split(' ')
@@ -112,73 +107,37 @@ export default function ProfileScreen() {
     ? new Date(user.created_at).toLocaleDateString(undefined, { month: 'short', year: 'numeric' })
     : '';
 
-  const fetchVehicles = useCallback(async () => {
-    if (!session?.user?.id) return;
-
-    try {
-      const { data, error } = await supabase
-        .from('vehicles')
-        .select('*')
-        .eq('user_id', session.user.id)
-        .order('created_at', { ascending: false });
-
-      if (!error && data) {
-        setVehicles(data);
-      }
-    } catch (e) {
-      // Handle error
-    } finally {
-      setRefreshing(false);
-    }
-  }, [session?.user?.id]);
-
-  useEffect(() => {
-    fetchVehicles();
-  }, [fetchVehicles]);
-
   const onRefresh = () => {
     setRefreshing(true);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    fetchVehicles();
+    setTimeout(() => setRefreshing(false), 300);
   };
 
-  const handleAddVehicle = async () => {
+  const handleAddVehicle = () => {
     if (!newPlate.trim()) {
       Alert.alert('Error', 'Please enter a license plate');
       return;
     }
 
-    setAddingVehicle(true);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
 
-    try {
-      const { error } = await supabase.from('vehicles').insert({
-        user_id: session?.user?.id,
-        plate_number: newPlate.trim().toUpperCase(),
-        make: newMake.trim(),
-        model: newModel.trim(),
-        color: newColor.trim(),
-      });
+    addVehicle({
+      id: generateId(),
+      plate_number: newPlate.trim().toUpperCase(),
+      make: newMake.trim(),
+      model: newModel.trim(),
+      color: newColor.trim(),
+    });
 
-      if (error) {
-        Alert.alert('Error', error.message);
-      } else {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        setShowAddVehicle(false);
-        setNewPlate('');
-        setNewMake('');
-        setNewModel('');
-        setNewColor('');
-        fetchVehicles();
-      }
-    } catch (e: any) {
-      Alert.alert('Error', e.message);
-    } finally {
-      setAddingVehicle(false);
-    }
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    setShowAddVehicle(false);
+    setNewPlate('');
+    setNewMake('');
+    setNewModel('');
+    setNewColor('');
   };
 
-  const handleDeleteVehicle = (vehicle: Vehicle) => {
+  const handleDeleteVehicle = (vehicle: { id: string; make: string; model: string; plate_number: string }) => {
     Alert.alert(
       'Remove Vehicle',
       `Remove ${vehicle.make} ${vehicle.model} (${vehicle.plate_number})?`,
@@ -187,10 +146,9 @@ export default function ProfileScreen() {
         {
           text: 'Remove',
           style: 'destructive',
-          onPress: async () => {
+          onPress: () => {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-            await supabase.from('vehicles').delete().eq('id', vehicle.id);
-            fetchVehicles();
+            removeVehicle(vehicle.id);
           },
         },
       ],
@@ -203,11 +161,9 @@ export default function ProfileScreen() {
       {
         text: 'Sign Out',
         style: 'destructive',
-        onPress: async () => {
+        onPress: () => {
           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-          await supabase.auth.signOut();
-          setSession(null);
-          setUser(null);
+          logout();
           router.replace('/auth');
         },
       },
@@ -587,20 +543,14 @@ export default function ProfileScreen() {
 
             <Pressable
               onPress={handleAddVehicle}
-              disabled={addingVehicle}
               style={[
                 styles.saveButton,
                 {
                   backgroundColor: TabColors.park,
-                  opacity: addingVehicle ? 0.7 : 1,
                 },
               ]}
             >
-              {addingVehicle ? (
-                <ActivityIndicator color="#FFFFFF" size="small" />
-              ) : (
-                <Text style={styles.saveButtonText}>Save Vehicle</Text>
-              )}
+              <Text style={styles.saveButtonText}>Save Vehicle</Text>
             </Pressable>
           </View>
         </SafeAreaView>

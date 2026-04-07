@@ -3,18 +3,20 @@ import {
   View,
   StyleSheet,
   useColorScheme,
-  ActivityIndicator,
   Alert,
 } from 'react-native';
 import MapView from 'react-native-maps';
 import * as Haptics from 'expo-haptics';
 import * as Location from 'expo-location';
 import { useRouter } from 'expo-router';
-import { supabase } from '../../lib/supabase';
 import { useStore, type DBParkedCar } from '../../lib/store';
 import { Colors } from '../../constants/theme';
 import { MapContainer, MapBottomSheet, MapControls } from '../../components/map';
 import type { SelectedMapItem } from '../../components/map';
+
+function generateId(): string {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
+}
 
 export default function ParkScreen() {
   const router = useRouter();
@@ -24,15 +26,16 @@ export default function ParkScreen() {
 
   const mapRef = useRef<MapView>(null);
 
-  const session = useStore((s) => s.session);
+  const user = useStore((s) => s.user);
   const activeParking = useStore((s) => s.activeParking);
   const setActiveParking = useStore((s) => s.setActiveParking);
   const clearActiveParking = useStore((s) => s.clearActiveParking);
+  const parkingHistory = useStore((s) => s.parkingHistory);
+  const setParkingHistory = useStore((s) => s.setParkingHistory);
   const userLocation = useStore((s) => s.userLocation);
   const setUserLocation = useStore((s) => s.setUserLocation);
 
   const [loading, setLoading] = useState(false);
-  const [initialLoading, setInitialLoading] = useState(true);
   const [selectedItem, setSelectedItem] = useState<SelectedMapItem | null>(null);
 
   // Request location and update store
@@ -76,29 +79,6 @@ export default function ParkScreen() {
     return () => { sub?.remove(); };
   }, [setUserLocation]);
 
-  // Load active parking from Supabase
-  useEffect(() => {
-    (async () => {
-      try {
-        if (!session?.user?.id) return;
-        const { data } = await supabase
-          .from('parked_cars')
-          .select('*')
-          .eq('user_id', session.user.id)
-          .eq('is_active', true)
-          .order('parked_at', { ascending: false })
-          .limit(1);
-        if (data && data.length > 0) {
-          setActiveParking(data[0] as DBParkedCar);
-        }
-      } catch {
-        // Silently handle
-      } finally {
-        setInitialLoading(false);
-      }
-    })();
-  }, [session, setActiveParking]);
-
   const handleParkIt = useCallback(async () => {
     if (loading) return;
     setLoading(true);
@@ -124,43 +104,38 @@ export default function ParkScreen() {
         address = `${coords.latitude.toFixed(4)}, ${coords.longitude.toFixed(4)}`;
       }
 
-      if (!session?.user?.id) {
-        Alert.alert('Error', 'You must be logged in to park.');
-        setLoading(false);
-        return;
+      // Deactivate any existing active parking in history
+      if (activeParking) {
+        const updated = parkingHistory.map((p) =>
+          p.id === activeParking.id ? { ...p, is_active: false } : p,
+        );
+        setParkingHistory(updated);
       }
 
-      await supabase
-        .from('parked_cars')
-        .update({ is_active: false })
-        .eq('user_id', session.user.id)
-        .eq('is_active', true);
-
-      const { data, error } = await supabase
-        .from('parked_cars')
-        .insert({
-          user_id: session.user.id,
-          latitude: coords.latitude,
-          longitude: coords.longitude,
-          address,
-          is_active: true,
-        })
-        .select()
-        .single();
-
-      if (error) {
-        Alert.alert('Error', 'Failed to save parking location.');
-        return;
-      }
+      const newParking: DBParkedCar = {
+        id: generateId(),
+        user_id: user?.id ?? 'local',
+        latitude: coords.latitude,
+        longitude: coords.longitude,
+        address,
+        note: null,
+        parked_at: new Date().toISOString(),
+        is_active: true,
+        created_at: new Date().toISOString(),
+        photo_url: null,
+        floor_note: null,
+        timer_minutes: null,
+        vehicle_id: null,
+      };
 
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      setActiveParking(data as DBParkedCar);
+      setActiveParking(newParking);
     } catch {
       Alert.alert('Error', 'Something went wrong. Please try again.');
     } finally {
       setLoading(false);
     }
-  }, [loading, session, setActiveParking, setUserLocation]);
+  }, [loading, user, activeParking, parkingHistory, setActiveParking, setParkingHistory, setUserLocation]);
 
   const handleFindMyCar = useCallback(() => {
     if (!activeParking) return;
@@ -173,20 +148,19 @@ export default function ParkScreen() {
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Clear',
-        onPress: async () => {
+        onPress: () => {
           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
           if (activeParking) {
-            await supabase
-              .from('parked_cars')
-              .update({ is_active: false })
-              .eq('id', activeParking.id);
+            // Move to history as inactive
+            const deactivated = { ...activeParking, is_active: false };
+            setParkingHistory([deactivated, ...parkingHistory]);
           }
           clearActiveParking();
           setSelectedItem(null);
         },
       },
     ]);
-  }, [activeParking, clearActiveParking]);
+  }, [activeParking, clearActiveParking, parkingHistory, setParkingHistory]);
 
   const handleMarkerPress = useCallback(
     (type: string, data: unknown) => {
@@ -228,16 +202,6 @@ export default function ParkScreen() {
     });
   }, []);
 
-  if (initialLoading) {
-    return (
-      <View style={[styles.container, { backgroundColor: colors.background }]}>
-        <View style={styles.centered}>
-          <ActivityIndicator size="large" color={colors.primary} />
-        </View>
-      </View>
-    );
-  }
-
   return (
     <View style={styles.container}>
       <MapContainer
@@ -268,10 +232,5 @@ export default function ParkScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-  },
-  centered: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
 });

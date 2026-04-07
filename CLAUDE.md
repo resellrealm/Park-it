@@ -2,7 +2,7 @@
 
 ## Project Info
 - React Native + Expo + TypeScript
-- Supabase backend (project: terlcrdjchslyhbkcqzy)
+- Frontend-only app — all data stored locally via MMKV + Zustand
 - Design system: Black & off-white theme #111827, map-centric UI
 - Routes in src/app/, components in src/components/, lib in src/lib/
 
@@ -12,6 +12,5 @@
 
 ## Key Files
 - Theme: src/constants/theme.ts
-- Supabase: src/lib/supabase.ts
-- Store: src/lib/store.ts
+- Store: src/lib/store.ts (Zustand + MMKV persistence)
 - Types: src/types/index.ts

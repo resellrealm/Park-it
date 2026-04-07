@@ -4,16 +4,16 @@ import { useStore } from '../../lib/store';
 import { TabBar } from '../../components/ui/TabBar';
 
 export default function TabsLayout() {
-  const session = useStore((s) => s.session);
+  const isAuthenticated = useStore((s) => s.isAuthenticated);
   const router = useRouter();
 
   useEffect(() => {
-    if (!session) {
+    if (!isAuthenticated) {
       router.replace('/auth');
     }
-  }, [session, router]);
+  }, [isAuthenticated, router]);
 
-  if (!session) return null;
+  if (!isAuthenticated) return null;
 
   return (
     <Tabs
